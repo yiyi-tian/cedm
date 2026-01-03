@@ -24,6 +24,6 @@ python-dotenv==1.0.0
 # 监控和日志
 prometheus-fastapi-instrumentator==6.1.0
 
-# 测试（可选）
+# 测试
 pytest==7.4.3
 pytest-asyncio==0.21.1
