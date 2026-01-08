@@ -1,44 +1,38 @@
 #!/bin/bash
+set -e
+
 # ----------------------------------------
-# 容器部署脚本：完全依赖云效注入的环境变量
+# 容器部署脚本（云效 + ECS 标准版）
 # ----------------------------------------
 
-# 从脚本参数获取镜像 URI (来自构建阶段的输出)
-IMAGE_URI=$1
+IMAGE_URI="crpi-iued8vp5tzuag4o2.cn-beijing.personal.cr.aliyuncs.com/enpos/device-manager:latest"
 CONTAINER_NAME="device-manager-app"
+ACR_REGISTRY="crpi-iued8vp5tzuag4o2.cn-beijing.personal.cr.aliyuncs.com"
 
-if [ -z "$ACR_USER" ] || [ -z "$ACR_PASSWORD" ] || [ -z "$DB_HOST" ] || [ -z "$DB_PASSWORD" ]; then
-    echo "❌ 关键环境变量未设置。请检查云效变量配置。"
+# 校验变量
+for var in ACR_USER ACR_PASSWORD DB_HOST DB_USER DB_PASSWORD; do
+  if [ -z "${!var}" ]; then
+    echo "❌ 环境变量 $var 未设置"
     exit 1
-fi
+  fi
+done
 
-# 1. ACR 登录
-echo "Logging in to ACR..."
-echo "$ACR_PASSWORD" | docker login -u "$ACR_USER" --password-stdin crpi-iued8vp5tzuag4o2.cn-beijing.personal.cr.aliyuncs.com
+echo "🔐 Login to ACR..."
+echo "$ACR_PASSWORD" | docker login \
+  -u "$ACR_USER" \
+  --password-stdin \
+  "$ACR_REGISTRY"
 
-if [ $? -ne 0 ]; then
-    echo "❌ Docker login failed. Check ACR_USER and ACR_PASSWORD."
-    exit 1
-fi
+echo "📦 Pull image: $IMAGE_URI"
+docker pull "$IMAGE_URI"
 
-echo "Deploying image: $IMAGE_URI"
+echo "🛑 Stop old container..."
+docker stop "$CONTAINER_NAME" || true
+docker rm "$CONTAINER_NAME" || true
 
-# 2. 停止并移除旧容器
-docker stop $CONTAINER_NAME || true
-docker rm $CONTAINER_NAME || true
-
-# 3. 拉取最新镜像
-docker pull $IMAGE_URI
-
-# 检查拉取是否成功
-if [ $? -ne 0 ]; then
-    echo "❌ Docker pull failed. Check image name and existence in ACR."
-    exit 1
-fi
-
-# 4. 启动新容器，映射端口，并传入数据库环境变量
+echo "🚀 Start new container..."
 docker run -d \
-  --name $CONTAINER_NAME \
+  --name "$CONTAINER_NAME" \
   --restart always \
   -p 8000:8000 \
   -e DB_HOST="$DB_HOST" \
@@ -47,4 +41,4 @@ docker run -d \
   -e DB_NAME="device_manager_db" \
   "$IMAGE_URI"
 
-echo "Deployment complete. New container $CONTAINER_NAME is running."
+echo "✅ Deployment finished successfully"
