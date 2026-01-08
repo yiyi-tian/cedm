@@ -4,7 +4,7 @@
 # ----------------------------------------
 
 # 从脚本参数获取镜像 URI (来自构建阶段的输出)
-IMAGE_URI=$1
+IMAGE_URI="crpi-iued8vp5tzuag4o2.cn-beijing.personal.cr.aliyuncs.com/enpos/device-manager:latest"
 CONTAINER_NAME="device-manager-app"
 
 if [ -z "$ACR_USER" ] || [ -z "$ACR_PASSWORD" ] || [ -z "$DB_HOST" ] || [ -z "$DB_PASSWORD" ]; then
