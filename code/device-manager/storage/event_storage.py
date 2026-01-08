@@ -1,37 +1,87 @@
-import csv
-import os
+# storage/event_storage.py
+from storage.mysql_storage_base import MySQLStorageBase
 import uuid
 from datetime import datetime
 
-class EventStorage:
-    def __init__(self, filename="device_events.csv"):
-        self.filename = filename
-        self.fieldnames = [
-            "event_id",
-            "device_id",
-            "event_type",
-            "detail",
-            "timestamp"
-        ]
+class EventStorage(MySQLStorageBase):
+    FIELDNAMES = [
+        "event_id",
+        "device_id",
+        "event_type",
+        "detail",
+        "timestamp"
+    ]
+    TABLE_NAME = "device_events"
 
-        if not os.path.exists(self.filename):
-            with open(self.filename, "w", newline="") as f:
-                writer = csv.DictWriter(f, fieldnames=self.fieldnames)
-                writer.writeheader()
+    def __init__(self):
+        super().__init__()
+        self._create_table_if_not_exists()
+        print(f"✅ Event Storage: Table '{self.TABLE_NAME}' ready.")
+
+    def _create_table_if_not_exists(self):
+        """创建事件表（如果不存在）"""
+        create_table_query = f"""
+        CREATE TABLE IF NOT EXISTS {self.TABLE_NAME} (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            event_id VARCHAR(255) NOT NULL,
+            device_id VARCHAR(255) NOT NULL,
+            event_type VARCHAR(100),
+            detail TEXT,
+            timestamp DATETIME NOT NULL,
+
+            INDEX idx_device_id (device_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+        """
+        try:
+            self.cursor.execute(create_table_query)
+            self.cnx.commit()
+        except Exception as e:
+            print(f"❌ Failed to create table {self.TABLE_NAME}: {e}")
+            raise
 
     def log(self, device_id, event_type, detail=""):
-        with open(self.filename, "a", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=self.fieldnames)
-            writer.writerow({
-                "event_id": str(uuid.uuid4()),
-                "device_id": device_id,
-                "event_type": event_type,
-                "detail": detail,
-                "timestamp": datetime.now().isoformat()
-            })
+        """记录单个事件到数据库"""
+        if not self.cnx:
+            return
+
+        event_data = {
+            "event_id": str(uuid.uuid4()),
+            "device_id": device_id,
+            "event_type": event_type,
+            "detail": detail,
+            "timestamp": datetime.now()
+        }
+
+        columns = ", ".join(self.FIELDNAMES)
+        placeholders = ", ".join(["%s"] * len(self.FIELDNAMES))
+        insert_query = f"""
+            INSERT INTO {self.TABLE_NAME} ({columns})
+            VALUES ({placeholders})
+        """
+
+        data = [event_data[k] for k in self.FIELDNAMES]
+
+        try:
+            self.cursor.execute(insert_query, data)
+            self.cnx.commit()
+        except Exception as e:
+            print(f"❌ EventStorage log error: {e}")
+            self.cnx.rollback()
 
     def query_by_device(self, device_id):
-        with open(self.filename, "r", newline="") as f:
-            reader = csv.DictReader(f)
-            return [r for r in reader if r["device_id"] == device_id]
+        """按设备ID查询事件"""
+        if not self.cnx:
+            return []
 
+        select_query = f"""
+            SELECT {', '.join(self.FIELDNAMES)}
+            FROM {self.TABLE_NAME}
+            WHERE device_id = %s
+            ORDER BY timestamp DESC
+        """
+        try:
+            self.cursor.execute(select_query, (device_id,))
+            return self.cursor.fetchall()
+        except Exception as e:
+            print(f"❌ EventStorage query_by_device error: {e}")
+            return []
