@@ -5,7 +5,7 @@ set -e
 # 容器部署脚本（云效 + ECS 标准版）
 # ----------------------------------------
 
-IMAGE_URI="crpi-iued8vp5tzuag4o2.cn-beijing.personal.cr.aliyuncs.com/enpos/device-manager:latest"
+IMAGE_URI=$1
 CONTAINER_NAME="device-manager-app"
 ACR_REGISTRY="crpi-iued8vp5tzuag4o2.cn-beijing.personal.cr.aliyuncs.com"
 
