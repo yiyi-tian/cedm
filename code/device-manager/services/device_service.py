@@ -18,12 +18,9 @@ class DeviceService:
         "RETIRED": []
     }
 
-    # 新增方法：用于 Broker 外部鉴权
     @classmethod
     def authenticate_device(cls, device_id, secret_key):
-        """
-        供 MQTT Broker 鉴权 API 调用的核心逻辑。
-        """
+       
         devices = cls.storage.load_all()
         for d in devices:
             if d["device_id"] == device_id:
@@ -164,15 +161,12 @@ class DeviceService:
                 old_status = d["status"]
                 d["last_heartbeat"] = datetime.now().isoformat()
 
-                # 心跳逻辑：
-                # 1. 收到心跳总是更新 last_heartbeat
-                # 2. 如果设备是 OFFLINE, 则自动恢复为 ONLINE
                 if old_status == "OFFLINE":
                     new_status = "ONLINE"
+
                 elif old_status == "ONLINE" or old_status == "FAULT":
-                    # ONLINE 保持 ONLINE
-                    # FAULT 不被心跳自动清除，需要显式命令或设备状态报告
                     new_status = old_status
+
                 else:
                     new_status = old_status
 
@@ -240,7 +234,5 @@ class DeviceService:
         devices = cls.storage.load_all()
         for d in devices:
             if d["device_id"] == device_id:
-                # 为了安全，返回时可以考虑不暴露 secret_key
-                # 这里我们返回完整的字典，但调用方要注意处理敏感信息
                 return d
         return None

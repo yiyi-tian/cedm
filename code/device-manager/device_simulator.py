@@ -1,128 +1,130 @@
-import time
+import asyncio
 import json
+import time
 import random
-import paho.mqtt.client as mqtt
+import websockets
 
 # --- 配置信息 ---
-BROKER = "localhost"
-PORT = 1883
+URI = "ws://localhost:8000/ws/connect" 
 DEVICE_ID = "bike001"
 SECRET_KEY = "my_secure_key" 
 
-# --- 初始化 MQTT 客户端 ---
-client = mqtt.Client()
-client._client_id = DEVICE_ID.encode()
-
-# 设置鉴权信息：用于连接时由 Broker 验证
-client.username_pw_set(username=DEVICE_ID, password=SECRET_KEY) 
-
-# --- 消息处理函数：分流 ---
+# --- 全局状态 ---
+STOP_FLAG = asyncio.Event()
 
 # 1. 命令处理函数 (Device -> Cloud)
-def send_command_response(command_id, status_code, message):
+async def send_command_response(websocket, command_id, status_code, message):
     """设备发送命令执行结果给云端"""
-    topic = f"devices/{DEVICE_ID}/command_resp"
     payload = {
+        "type": "COMMAND_RESP",
         "command_id": command_id,
         "status": status_code,
         "message": message,
         "timestamp": time.time()
     }
-    client.publish(topic, json.dumps(payload))
+    await websocket.send(json.dumps(payload))
     print(f"⬆️ Command Response sent: {status_code}")
 
-# 2. 命令接收函数 (Cloud -> Device)
-def on_command_message(client, userdata, msg):
-    """处理云端下发的远程控制/配置命令"""
+# 2. 消息接收循环 (Cloud -> Device)
+async def receive_messages(websocket):
+    """持续接收云端下发的消息，主要是命令"""
     try:
-        command = json.loads(msg.payload.decode())
-        command_id = command.get("command_id")
-        cmd_type = command.get("command_type")
-        cmd_value = command.get("value")
-        
-        print(f"⬇️ Received Command {command_id}: {cmd_type}={cmd_value}")
-        
-        status_code = 200
-        result_msg = "Command executed successfully."
+        async for message in websocket: 
+            command = json.loads(message)
+            command_id = command.get("command_id")
+            cmd_type = command.get("command_type")
+            cmd_value = command.get("value")
+            
+            print(f"⬇️ Received Command {command_id}: {cmd_type}={cmd_value}")
+            
+            status_code = 200
+            result_msg = "Command executed successfully."
 
-        if cmd_type == "LOCK":
-            print(f"--- DEVICE ACTION: Locking device ---")
-        elif cmd_type == "SET_SPEED_LIMIT":
-            print(f"--- DEVICE ACTION: Setting speed limit to {cmd_value} km/h ---")
-        else:
-            status_code = 400
-            result_msg = f"Unknown command type: {cmd_type}"
+            if cmd_type == "LOCK":
+                print(f"--- DEVICE ACTION: Locking device ---")
+            # ... 其他命令处理逻辑 ...
 
-        # 模拟响应
-        send_command_response(command_id, status_code, result_msg)
-        
+            # 模拟响应
+            await send_command_response(websocket, command_id, status_code, result_msg)
+            
+    except websockets.ConnectionClosedOK:
+        print("❌ WebSocket connection closed gracefully by server.")
     except Exception as e:
-        print(f"⚠️ Error processing command: {e}")
+        print(f"⚠️ Error in receive loop: {e}")
+    finally:
+        STOP_FLAG.set() # 出现连接问题时，通知主循环停止
 
-# 3. Paho-MQTT 默认消息回调（用于主题分流）
-def on_message(client, userdata, msg):
-    """根据主题将消息分发到不同的处理函数"""
-    if msg.topic.endswith("/command"):
-        # 如果是命令主题，交给命令处理函数
-        on_command_message(client, userdata, msg)
-        return
-
-# --- 连接和主循环 ---
-
-def on_connect(client, userdata, flags, rc):
-    """连接成功后订阅主题"""
-    if rc == 0:
-        print("✅ MQTT Connected.")
-        # 设备需要订阅命令主题来接收云端指令
-        client.subscribe(f"devices/{DEVICE_ID}/command")
-        print(f"Subscribed to devices/{DEVICE_ID}/command")
-    else:
-        # 如果 Broker 拒绝连接（例如鉴权失败），rc 不为 0
-        print(f"❌ MQTT Connection failed with result code {rc}")
-
-client.on_connect = on_connect
-client.on_message = on_message # 绑定分流函数
-
-try:
-    client.connect(BROKER, PORT, 60)
-except Exception as e:
-    print(f"Connection error: {e}")
-    exit()
-
-# 使用 loop_start() 在后台线程运行 MQTT 循环，这样主线程可以继续执行心跳发送
-client.loop_start() 
-print("🚀 Device Simulator started. MQTT loop running in background.")
-
-
-# --- 主应用逻辑：发送心跳 ---
-
-def send_heartbeat():
-    """发送设备心跳和状态"""
-    payload = json.dumps({"status": "ONLINE"})
-    topic = f"devices/{DEVICE_ID}/heartbeat"
-    client.publish(topic, payload)
+# 3. 发送函数
+async def send_heartbeat(websocket):
+    """发送设备心跳"""
+    payload = json.dumps({
+        "type": "HEARTBEAT",
+        "status": "ONLINE"
+    })
+    await websocket.send(payload)
     print(f"[Heartbeat] {payload}")
 
-def send_status_change(status, reason=""):
+async def send_status_change(websocket, status, reason=""):
     """发送设备状态变更"""
-    payload = json.dumps({"status": status, "reason": reason})
-    topic = f"devices/{DEVICE_ID}/status"
-    client.publish(topic, payload)
+    payload = json.dumps({
+        "type": "STATUS_REPORT",
+        "status": status, 
+        "reason": reason
+    })
+    await websocket.send(payload)
     print(f"[Status] {payload}")
 
 
-# 主循环
-while True:
-    # 检查 MQTT 客户端是否仍在运行（如果 Broker 断开，它可能会停止）
-    if not client.is_connected():
-        print("❌ MQTT connection lost, attempting to reconnect...")
-        client.reconnect()
-        time.sleep(5)
-        continue
+# 4. 主连接和循环
+async def simulator_main():
+    try:
+        # 使用 websockets.connect 建立连接
+        async with websockets.connect(URI) as websocket:
+            print(f"✅ WebSocket connected. Attempting authentication...")
 
-    send_heartbeat()
+            # --- 1. 发送鉴权信息  ---
+            auth_payload = json.dumps({
+                "device_id": DEVICE_ID,
+                "secret_key": SECRET_KEY
+            })
+            await websocket.send(auth_payload)
+            
+            # 2. 接收鉴权结果
+            auth_response_str = await asyncio.wait_for(websocket.recv(), timeout=5)
+            auth_response = json.loads(auth_response_str)
+            
+            if "error" in auth_response:
+                print(f"❌ Authentication failed: {auth_response['error']}")
+                return 
+            
+            print("✅ Authentication successful. Starting heartbeat loop.")
 
-    if random.random() < 0.1:
-        send_status_change("FAULT", "motor_error")
+            # 3. 启动接收消息的 Task，使其在后台持续运行
+            receive_task = asyncio.create_task(receive_messages(websocket))
 
-    time.sleep(10)
+            # 4. 主循环：发送心跳 
+            try:
+                while not STOP_FLAG.is_set():
+                    await send_heartbeat(websocket)
+
+                    if random.random() < 0.1:
+                        await send_status_change(websocket, "FAULT", "motor_error")
+
+                    await asyncio.sleep(10)
+                
+            except asyncio.CancelledError:
+                print("\n🚨 Heartbeat loop cancelled. Preparing to exit.")
+
+            finally:
+                receive_task.cancel() 
+            
+    except websockets.exceptions.ConnectionClosed as e:
+        print(f"❌ Connection closed: {e.code} {e.reason}")
+    except asyncio.TimeoutError:
+        print("❌ Server did not respond to authentication in time.")
+    except Exception as e:
+        print(f"Connection error: {e}")
+
+if __name__ == "__main__":
+    print(f"🚀 Device Simulator started for {DEVICE_ID}.")
+    asyncio.run(simulator_main())

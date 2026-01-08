@@ -1,11 +1,10 @@
 from sanic import Blueprint
 from sanic.response import json
 from services.device_service import DeviceService,event_storage
-from services.mqtt_service import publish_command
+from services.websocket_service import publish_command
 
 device_bp = Blueprint("device", url_prefix="/devices")
 group_bp = Blueprint("group", url_prefix="/groups")
-auth_bp = Blueprint("auth", url_prefix="/auth")
 
 @device_bp.get("/")
 async def list_devices(request):
@@ -113,29 +112,6 @@ async def delete_group(request, group_id):
         
     return json(result)
 
-# --- Auth Endpoints (供 MQTT Broker 调用) ---
-
-@auth_bp.post("/connect") 
-async def authenticate_connect(request):
-    """
-    MQTT Broker 鉴权接口。Broker 将 device_id (username) 和 secret_key (password)
-    发送到这里进行验证。
-    """
-    data = request.json
-    device_id = data.get("username") # Broker 通常使用 username
-    secret_key = data.get("password") # Broker 通常使用 password
-
-    if not device_id or not secret_key:
-        return json({"error": "missing credentials"}, status=400) 
-
-    if DeviceService.authenticate_device(device_id, secret_key):
-        # 鉴权成功，返回 200 OK，Broker 允许连接
-        return json({"msg": "authentication success"}, status=200)
-    else:
-        # 鉴权失败，返回 401 Unauthorized，Broker 拒绝连接
-        return json({"msg": "authentication failed"}, status=401)
-
-# --- 新增：命令下发路由 ---
 @device_bp.post("/<device_id>/command")
 async def send_command(request, device_id):
     data = request.json or {}
@@ -150,7 +126,10 @@ async def send_command(request, device_id):
         return json({"error": "device not registered"}, status=404)
         
     # 2. 发布命令
-    publish_command(device_id, command_type, value)
+    command_id = publish_command(device_id, command_type, value)
+    
+    if not command_id:
+        return json({"error": "device not connected via WebSocket"}, status=503)
 
     event_storage.log(
         device_id,
@@ -158,4 +137,4 @@ async def send_command(request, device_id):
         f"type={command_type}, value={value}"
     )
 
-    return json({"msg": "command sent", "command_type": command_type, "device_id": device_id})
+    return json({"msg": "command sent", "command_id": command_id, "device_id": device_id})
