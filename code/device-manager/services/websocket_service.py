@@ -8,7 +8,6 @@ import uuid
 ACTIVE_CONNECTIONS = {}
 
 def publish_command(device_id, command_type, value):
-
     conn = ACTIVE_CONNECTIONS.get(device_id)
     if not conn:
         print(f"❌ Command failed: Device {device_id} not connected via WebSocket.")
@@ -17,6 +16,7 @@ def publish_command(device_id, command_type, value):
         
     command_id = str(uuid.uuid4())[:8]
     payload = {
+        "type": "COMMAND", # ⚠️ 原始代码中没有 type，现在改为 COMMAND
         "command_id": command_id,
         "command_type": command_type, 
         "value": value, 
@@ -30,6 +30,7 @@ def publish_command(device_id, command_type, value):
                 print(f"⬆️ Command published to devices/{device_id}/command: {payload}")
             except Exception as e:
                 print(f"⚠️ Failed to send command to {device_id}: {e}")
+                # 连接失败，从活跃连接中移除
                 del ACTIVE_CONNECTIONS[device_id]
                 event_storage.log(device_id, "WS_DISCONNECT", "Connection lost during command send.")
 
@@ -38,7 +39,6 @@ def publish_command(device_id, command_type, value):
         return command_id
         
     except Exception:
-        # 如果创建 task 失败，或者其他同步错误
         return None
 
 
@@ -46,7 +46,6 @@ async def websocket_handler(request, ws):
     """
     WebSocket 连接入口和消息循环处理。
     """
-    # 约定：第一个收到的消息必须是鉴权/身份信息
     device_id = None 
     
     try:
@@ -56,9 +55,10 @@ async def websocket_handler(request, ws):
         device_id = data.get("device_id")
         secret_key = data.get("secret_key")
         
-        if not device_id or not secret_key:
-            await ws.send(json.dumps({"error": "Missing credentials"}))
-            print("⚠️ WebSocket connection closed: Missing credentials.")
+        # ⚠️ 确保鉴权消息中包含 AUTH 类型（方便区分）
+        if data.get("type") != "AUTH" or not device_id or not secret_key:
+            await ws.send(json.dumps({"error": "Missing or incorrect credentials/type"}))
+            print("⚠️ WebSocket connection closed: Missing or incorrect credentials/type.")
             return
 
         # 2. 身份验证：使用现有 DeviceService 鉴权逻辑
@@ -68,7 +68,8 @@ async def websocket_handler(request, ws):
             return 
         
         # 3. 鉴权成功，注册连接
-        await ws.send(json.dumps({"msg": "Authentication successful"}))
+        # 修改响应类型为 AUTH_SUCCESS
+        await ws.send(json.dumps({"type": "AUTH_SUCCESS", "msg": "Authentication successful"})) 
 
         ACTIVE_CONNECTIONS[device_id] = ws
         print(f"✅ Device {device_id} connected via WebSocket.")
@@ -79,16 +80,23 @@ async def websocket_handler(request, ws):
         async for message in ws:
             try:
                 payload = json.loads(message)
-                msg_type = payload.get("type") # 约定消息类型字段
+                msg_type = payload.get("type") 
 
                 if not any(d["device_id"] == device_id for d in DeviceService.list_devices()):
                     event_storage.log(device_id, "UNREGISTERED_MSG", f"Payload={message}")
                     print(f"⚠️ Ignored message from unregistered device: {device_id}")
                     continue
 
-                if msg_type == "HEARTBEAT":
+                if msg_type == "PING":
+                    # 收到 PING，立即回复 PONG 
+                    await ws.send(json.dumps({"type": "PONG", "timestamp": datetime.now().isoformat()})) 
+                    # ⚠️ 记录心跳：PING/PONG 机制下，PING 替代了 HEARTBEAT
                     DeviceService.heartbeat(device_id, payload) 
-                    print(f"💙 Received HEARTBEAT from {device_id}. Status: {payload.get('status')}")
+                    print(f"💙 Received PING from {device_id}. Sent PONG.")
+
+                elif msg_type == "HEARTBEAT": # 兼容旧的 HEARTBEAT 类型
+                    DeviceService.heartbeat(device_id, payload) 
+                    print(f"💙 Received HEARTBEAT (Legacy) from {device_id}. Status: {payload.get('status')}")
 
                 elif msg_type == "STATUS_REPORT":
                     DeviceService.change_status(
@@ -125,6 +133,9 @@ async def websocket_handler(request, ws):
         print(f"--- {device_id} handler: Exiting finally block ---")
         # 5. 清理连接
         if device_id and device_id in ACTIVE_CONNECTIONS:
+            # ⚠️ 主动将设备状态置为 OFFLINE，避免等待 offline_checker
+            DeviceService.change_status(device_id, "OFFLINE", "WS disconnected unexpectedly.")
+            
             del ACTIVE_CONNECTIONS[device_id]
             print(f"🛑 Device {device_id} disconnected from WebSocket.")
             event_storage.log(device_id, "WS_DISCONNECT", "WebSocket connection closed.")

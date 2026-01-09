@@ -40,10 +40,6 @@ class DBStorage(MySQLStorageBase):
             raise
 
     def save(self, device):
-        """
-        新增设备 (注册)。使用 INSERT INTO ... ON DUPLICATE KEY UPDATE 实现 UPSERT 逻辑。
-        这样可以确保注册时如果设备ID已存在，会抛出错误（或更新，此处选择更新逻辑，更通用）。
-        """
         if not self.cnx: return
         
         d = device.to_dict()

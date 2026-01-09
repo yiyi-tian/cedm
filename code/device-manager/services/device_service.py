@@ -2,17 +2,16 @@
 from models.device import Device
 from storage.db_storage import DBStorage
 from storage.event_storage import EventStorage
-from storage.group_storage import GroupStorage # <-- 新增导入 GroupStorage
+from storage.group_storage import GroupStorage 
 from datetime import datetime, timedelta
 import uuid
 
 HEARTBEAT_TIMEOUT = 30
 event_storage = EventStorage()
-group_storage = GroupStorage() # <-- 实例化 GroupStorage
+group_storage = GroupStorage() 
 
 class DeviceService:
     storage = DBStorage()
-    # group_storage = {} # <-- 移除：已改为实例化 GroupStorage
 
     VALID_TRANSITIONS = {
         "OFFLINE": ["ONLINE", "FAULT", "RETIRED"],
@@ -20,9 +19,6 @@ class DeviceService:
         "FAULT": ["ONLINE", "OFFLINE", "RETIRED"],
         "RETIRED": []
     }
-    
-    # ... ( authenticate_device, register_device, list_devices 等保持不变) ...
-    # 为了完整性，我仅保留 group 相关的修改部分，其他与上次提供的代码一致。
     
     @classmethod
     def authenticate_device(cls, device_id, secret_key):
@@ -48,11 +44,9 @@ class DeviceService:
 
     @classmethod
     def register_device(cls, data):
-        # 由于 DBStorage.save 默认执行 INSERT，如果 device_id 已存在，调用 load_device_with_secret
         if cls.storage.load_device_with_secret(data.get("device_id")):
              return {"error": "device already registered"}
              
-        # 必须传入 secret_key
         secret_key = data.get("secret_key")
         if not secret_key:
              return {"error": "secret_key is required for registration"}
@@ -119,10 +113,6 @@ class DeviceService:
             
         return {"error": "device not found"}
 
-    # ----------------------------------------------------
-    # 以下为 Group 存储到 MySQL 后的修改
-    # ----------------------------------------------------
-    
     @classmethod
     def create_group(cls, group_name):
         # 调用 GroupStorage 创建群组
@@ -164,9 +154,6 @@ class DeviceService:
             return {"error": "group not found"}
         
         # 2. 清除所有关联设备的 group_id
-        # 此处需要优化：使用 SQL 批量更新会更高效，但为最小化改动，我们沿用逐条更新的逻辑：
-        
-        # 获取所有设备（需要完整数据进行 update，因此逐条加载）
         all_devices = cls.storage.load_all()
         updated_count = 0
         for d_public in all_devices:
@@ -185,38 +172,52 @@ class DeviceService:
             event_storage.log("SYSTEM", "GROUP_DELETE", f"id={group_id}, name={group_name}, devices_updated={updated_count}")
             return {"msg": "group deleted", "group_id": group_id}
             
-        # 如果群组删除失败，但设备群组 ID 清理成功，这是一个不一致状态，
-        # 但我们假设 delete_group 失败的可能性很小（例如权限问题）。
         return {"error": "failed to delete group record"}
         
-    # ... (heartbeat, change_status, get_all_devices, get_device_by_id 等保持不变) ...
-    
     @classmethod
     def heartbeat(cls, device_id, payload):
-        # 1. 查找现有设备（需要完整数据用于更新）
+        
         d = cls.storage.load_device_with_secret(device_id)
         
         if d:
             old_status = d["status"]
-            d["last_heartbeat"] = datetime.now().isoformat()
+            
+            now = datetime.now()
+            detail_msg = f"{old_status} -> {d['status']}"
+            latency = None
+            
+            # 尝试获取设备发送时间戳，计算单程网络延迟
+            client_timestamp = payload.get("timestamp")
+            if client_timestamp:
+                try:
+                    client_send_time = datetime.fromtimestamp(client_timestamp)
+                    latency = (now - client_send_time).total_seconds() 
+                    
+                    detail_msg += f", Latency={latency:.3f}s"
+                    
+                except Exception as e:
+                    detail_msg += f", Latency calculation failed"
+                    print(f"⚠️ Latency calculation failed for {device_id}: {e}")
+
+            d["last_heartbeat"] = now.isoformat() 
 
             if old_status == "OFFLINE":
                 new_status = "ONLINE"
             elif old_status in ("ONLINE", "FAULT"):
-                new_status = old_status
+                new_status = old_status 
             else:
                 new_status = old_status
 
             d["status"] = new_status
             
-            # 2. 更新数据库中的单个记录
             cls.storage.update_device(d)
 
             # 记录心跳事件
             event_storage.log(
                 device_id,
-                "HEARTBEAT",
-                f"{old_status} -> {d['status']}"
+                "HEARTBEAT_PING" if payload.get("type") == "PING" else "HEARTBEAT", 
+                detail_msg,
+                latency_sec=latency
             )
 
             return {
@@ -227,10 +228,9 @@ class DeviceService:
 
         return {"error": "device not found"}
 
-
     @classmethod
     def change_status(cls, device_id, new_status, reason=None):
-        # 1. 查找现有设备（需要完整数据用于更新）
+
         d = cls.storage.load_device_with_secret(device_id)
 
         if d:
@@ -264,7 +264,7 @@ class DeviceService:
 
     @classmethod
     def get_all_devices(cls):
-        # load_all() 已在存储层剥离了 secret_key
+
         return cls.storage.load_all()
 
     @classmethod

@@ -24,7 +24,6 @@ def offline_checker():
             delta = (now - last_time).total_seconds()
 
             if delta > HEARTBEAT_TIMEOUT:
-                # 调用 change_status, 这将触发 VALID_TRANSITIONS 检查: ONLINE -> OFFLINE 是合法的
                 DeviceService.change_status( 
                     d["device_id"],
                     "OFFLINE",

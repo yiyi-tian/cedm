@@ -9,7 +9,8 @@ class EventStorage(MySQLStorageBase):
         "device_id",
         "event_type",
         "detail",
-        "timestamp"
+        "timestamp",
+        "latency_sec" 
     ]
     TABLE_NAME = "device_events"
 
@@ -20,6 +21,7 @@ class EventStorage(MySQLStorageBase):
 
     def _create_table_if_not_exists(self):
         """创建事件表（如果不存在）"""
+
         create_table_query = f"""
         CREATE TABLE IF NOT EXISTS {self.TABLE_NAME} (
             id INT AUTO_INCREMENT PRIMARY KEY,
@@ -28,6 +30,8 @@ class EventStorage(MySQLStorageBase):
             event_type VARCHAR(100),
             detail TEXT,
             timestamp DATETIME NOT NULL,
+            # 【新增字段】：网络延迟，允许为空（不是所有事件都有延迟）
+            latency_sec FLOAT NULL, 
 
             INDEX idx_device_id (device_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -39,8 +43,8 @@ class EventStorage(MySQLStorageBase):
             print(f"❌ Failed to create table {self.TABLE_NAME}: {e}")
             raise
 
-    def log(self, device_id, event_type, detail=""):
-        """记录单个事件到数据库"""
+    def log(self, device_id, event_type, detail="", latency_sec=None):
+        """记录单个事件到数据库，【新增 latency_sec 参数】"""
         if not self.cnx:
             return
 
@@ -49,7 +53,8 @@ class EventStorage(MySQLStorageBase):
             "device_id": device_id,
             "event_type": event_type,
             "detail": detail,
-            "timestamp": datetime.now()
+            "timestamp": datetime.now(),
+            "latency_sec": latency_sec
         }
 
         columns = ", ".join(self.FIELDNAMES)
@@ -69,7 +74,6 @@ class EventStorage(MySQLStorageBase):
             self.cnx.rollback()
 
     def query_by_device(self, device_id):
-        """按设备ID查询事件"""
         if not self.cnx:
             return []
 
