@@ -136,3 +136,4 @@ def test_heartbeat_fails_for_unknown_device():
     # 断言结果
     assert "error" in response
     assert "device not found" in response["error"]
+
