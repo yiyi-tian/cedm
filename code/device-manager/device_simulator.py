@@ -9,18 +9,17 @@ URI = "ws://localhost:8000/ws/connect"
 DEVICE_ID = "bike001"
 SECRET_KEY = "my_secure_key" 
 
-# --- 心跳配置 (新增/修改) ---
+# --- 心跳配置  ---
 PING_INTERVAL = 10      # 秒：设备发送 PING 的周期
 PONG_TIMEOUT = 5        # 秒：等待 PONG 响应的超时时间
 MAX_PONG_MISSED = 3     # 允许连续丢失的 PONG 次数
-# HEARTBEAT_TIMEOUT = 30 # (云端使用，设备端不需要)
 
 # --- 全局状态 ---
 STOP_FLAG = asyncio.Event()
 PONG_RECEIVED = asyncio.Event() # 用于等待 PONG 响应
 MISSED_PONG_COUNT = 0           # 连续丢失 PONG 的计数器
 
-# 1. 命令处理函数 (Device -> Cloud)
+# 1. 命令处理函数 
 async def send_command_response(websocket, command_id, status_code, message):
     """设备发送命令执行结果给云端"""
     # 模拟命令执行和网络传输延迟
