@@ -2,12 +2,14 @@
 import os
 import pytest
 from datetime import datetime
+
+os.environ["TESTING"] = "1"
+
 from services import device_service
 
 # =========================
 # 设置 TESTING 模式
 # =========================
-os.environ["TESTING"] = "1"
 DeviceService = device_service.DeviceService
 
 # =========================

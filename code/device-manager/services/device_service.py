@@ -1,8 +1,5 @@
 # services/device_service.py
 from models.device import Device
-from storage.db_storage import DBStorage
-from storage.event_storage import EventStorage
-from storage.group_storage import GroupStorage
 from datetime import datetime
 import os
 import uuid
@@ -12,13 +9,20 @@ import uuid
 # =========================
 TESTING = os.environ.get("TESTING") == "1"
 
+if TESTING:
+    event_storage = None
+    group_storage = None
+else:
+    from storage.db_storage import DBStorage
+    from storage.event_storage import EventStorage
+    from storage.group_storage import GroupStorage
+    event_storage = EventStorage()
+    group_storage = GroupStorage()
 # =========================
 # DeviceService 类
 # =========================
 class DeviceService:
-    _storage = None
-    _event_storage = None
-    _group_storage = None
+    storage = None if TESTING else DBStorage()
 
     HEARTBEAT_TIMEOUT = 30
 
