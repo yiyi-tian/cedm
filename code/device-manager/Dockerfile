@@ -1,5 +1,5 @@
 # 使用官方 Python 基础镜像
-FROM registry.cn-beijing.aliyuncs.com/acs/python:3.10-slim
+FROM registry.cn-beijing.aliyuncs.com/python:3.10-slim
 
 # 设置工作目录
 WORKDIR /app
