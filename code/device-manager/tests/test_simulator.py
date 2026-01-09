@@ -18,6 +18,37 @@ MOCK_ONLINE_DEVICE = {
     "config": {"firmware": "v1.2"}
 }
 
+@pytest.fixture(scope="session", autouse=True)
+def mock_database_connection():
+    """在所有测试开始前，全局 Mock 掉 MySQL 连接，防止单元测试连接数据库"""
+    
+    # 1. 模拟 mysql.connector.connect 函数
+    # 这将阻止任何模块调用 mysql.connector.connect
+    mock_connect = MagicMock()
+    # 确保 connect 返回一个 Mock 连接对象，避免后续操作失败
+    mock_connect.return_value = MagicMock() 
+    
+    # 关键：使用 mocker.patch 替换掉模块中的函数
+    # 替换掉 'mysql.connector.connect'
+    # 您可能需要根据您的实际导入路径来替换：
+    try:
+        # 尝试直接替换最底层的连接函数
+        sys.modules['mysql.connector'].connect = mock_connect 
+    except KeyError:
+        # 如果模块尚未加载，则通过 pytest-mock 的 patch 装饰器在运行时替换
+        pass # 我们可以依赖下面对 EventStorage 的 Mock
+        
+    # 2. 模拟 EventStorage 的 __init__ 方法
+    # 这是最保险的方法，因为日志显示错误是从 EventStorage 继承的基类引发的
+    from storage.event_storage import EventStorage
+    EventStorage.__init__ = MagicMock(return_value=None)
+    
+    # 3. 模拟 DeviceService 中使用的 EventStorage 实例（如果它是在模块级别实例化的）
+    # 假设 storage 实例在 services/device_service.py 中被创建:
+    from services.device_service import event_storage
+    # 替换 event_storage 实例为一个 Mock 对象
+    event_storage.log = MagicMock()
+
 @pytest.fixture
 def mock_storage(mocker):
     """模拟 DeviceService 中使用的 storage 接口"""
