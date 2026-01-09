@@ -1,5 +1,9 @@
 # 使用官方 Python 基础镜像
+<<<<<<< HEAD
 FROM crpi-iued8vp5tzuag4o2.cn-beijing.personal.cr.aliyuncs.com/enpos/base-images/python:3.10-slim
+=======
+FROM python:3.10-slim
+>>>>>>> f7b1488 (修改Dockerfile)
 
 # 设置工作目录
 WORKDIR /app
