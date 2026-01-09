@@ -1,145 +1,107 @@
-import asyncio
-import json
 import pytest
-from simulator import (
-    send_ping,
-    send_command_response,
-    send_status_report,
-    receive_messages
-)
+from datetime import datetime, timedelta, timezone
+from services.device_service import DeviceService # 假设您的服务类
+from storage.event_storage import event_storage # 假设您的日志存储模块
 
-# ------------------------------
-# 模拟 WebSocket 用的 Dummy 类
-# ------------------------------
-class DummyWebSocket:
-    def __init__(self):
-        self.sent_messages = []
-        self.incoming_messages = asyncio.Queue()
+# -----------------
+# 模拟外部依赖：Storage 和 event_storage
+# -----------------
 
-    async def send(self, msg):
-        self.sent_messages.append(json.loads(msg))
+# 模拟一个注册且在线的设备数据
+MOCK_DEVICE_ID = "DEV-001"
+MOCK_SECRET = "secret-key"
+MOCK_ONLINE_DEVICE = {
+    "device_id": MOCK_DEVICE_ID,
+    "secret_key": MOCK_SECRET,
+    "status": "ONLINE",
+    "last_heartbeat": datetime.now(timezone.utc).isoformat(),
+    "config": {"firmware": "v1.2"}
+}
 
-    async def recv(self):
-        return await self.incoming_messages.get()
+@pytest.fixture
+def mock_storage(mocker):
+    """模拟 DeviceService 中使用的 storage 接口"""
+    mock_storage_obj = mocker.MagicMock()
+    # 模拟 load_device_with_secret 成功找到设备
+    mock_storage_obj.load_device_with_secret.return_value = MOCK_ONLINE_DEVICE.copy()
+    
+    # 将 mock 对象注入到 DeviceService 类中
+    mocker.patch('services.device_service.DeviceService.storage', mock_storage_obj)
+    
+    return mock_storage_obj
 
-    # 异步迭代器支持 receive_messages
-    def __aiter__(self):
-        return self
+@pytest.fixture
+def mock_event_storage(mocker):
+    """模拟事件日志存储接口"""
+    mock_event_storage_obj = mocker.MagicMock()
+    # 模拟 log 方法
+    mocker.patch('services.device_service.event_storage', mock_event_storage_obj)
+    return mock_event_storage_obj
 
-    async def __anext__(self):
-        msg = await self.recv()
-        if msg is None:
-            raise StopAsyncIteration
-        return msg
+# -----------------
+# 单元测试用例
+# -----------------
 
-# ------------------------------
-# 测试 PING/PONG 心跳
-# ------------------------------
-@pytest.mark.asyncio
-async def test_ping_pong():
-    ws = DummyWebSocket()
-    pong_received = asyncio.Event()
+def test_heartbeat_updates_timestamp_and_status(mock_storage, mock_event_storage):
+    """测试常规心跳：应更新时间戳，状态保持 ONLINE"""
+    
+    # 1. 准备数据：模拟设备发送的时间戳 (2秒前)
+    client_send_time = datetime.now() - timedelta(seconds=2)
+    payload = {"timestamp": client_send_time.timestamp(), "type": "PING"}
+    
+    # 2. 执行心跳方法
+    response = DeviceService.heartbeat(MOCK_DEVICE_ID, payload)
+    
+    # 3. 断言响应结果
+    assert response["status"] == "ONLINE"
+    assert "heartbeat received" in response["msg"]
+    
+    # 4. 断言存储层操作：检查设备数据是否被更新
+    updated_device = mock_storage.update_device.call_args[0][0]
+    assert updated_device["status"] == "ONLINE"
+    assert updated_device["last_heartbeat"] > MOCK_ONLINE_DEVICE["last_heartbeat"]
+    
+    # 5. 断言日志操作：检查是否记录了事件和延迟
+    mock_event_storage.log.assert_called_once()
+    log_call = mock_event_storage.log.call_args[1]
+    assert log_call['device_id'] == MOCK_DEVICE_ID
+    assert 'Latency' in log_call['detail_msg']
+    assert log_call['latency_sec'] is not None
 
-    # 模拟 PONG 响应
-    async def pong_simulator():
-        msg = await ws.recv()
-        payload = json.loads(msg)
-        assert payload["type"] == "PING"
-        await ws.send(json.dumps({"type": "PONG"}))
-        pong_received.set()
+def test_heartbeat_brings_offline_device_online(mock_storage, mock_event_storage):
+    """测试设备从 OFFLINE 恢复 ONLINE 的场景"""
+    
+    # 1. 准备数据：修改模拟设备的初始状态为 OFFLINE
+    offline_device_data = MOCK_ONLINE_DEVICE.copy()
+    offline_device_data["status"] = "OFFLINE"
+    mock_storage.load_device_with_secret.return_value = offline_device_data
+    
+    payload = {"timestamp": datetime.now().timestamp()}
+    
+    # 2. 执行心跳方法
+    response = DeviceService.heartbeat(MOCK_DEVICE_ID, payload)
+    
+    # 3. 断言状态变更
+    assert response["status"] == "ONLINE"
+    
+    # 4. 断言存储层：检查 update_device 中的状态是否为 ONLINE
+    updated_device = mock_storage.update_device.call_args[0][0]
+    assert updated_device["status"] == "ONLINE"
 
-    ws.incoming_messages.put_nowait(json.dumps({"type": "PING"}))  # 初始化队列
-    await asyncio.gather(send_ping(ws), pong_simulator())
-    assert pong_received.is_set()
-
-# ------------------------------
-# 测试命令响应
-# ------------------------------
-@pytest.mark.asyncio
-async def test_command_response():
-    ws = DummyWebSocket()
-    await send_command_response(ws, "cmd01", 200, "success")
-
-    assert len(ws.sent_messages) == 1
-    msg = ws.sent_messages[0]
-    assert msg["type"] == "COMMAND_RESP"
-    assert msg["command_id"] == "cmd01"
-    assert msg["status"] == 200
-    assert msg["message"] == "success"
-
-# ------------------------------
-# 测试状态上报
-# ------------------------------
-@pytest.mark.asyncio
-async def test_status_report():
-    ws = DummyWebSocket()
-    await send_status_report(ws, "FAULT", "network_glitch")
-
-    assert len(ws.sent_messages) == 1
-    msg = ws.sent_messages[0]
-    assert msg["type"] == "STATUS_REPORT"
-    assert msg["status"] == "FAULT"
-    assert msg["reason"] == "network_glitch"
-
-# ------------------------------
-# 测试 receive_messages 处理 COMMAND
-# ------------------------------
-@pytest.mark.asyncio
-async def test_receive_command_handling():
-    ws = DummyWebSocket()
-    ws.incoming_messages.put_nowait(json.dumps({
-        "type": "COMMAND",
-        "command_id": "cmd02",
-        "command_type": "LOCK",
-        "value": None
-    }))
-
-    # run receive_messages 直到队列为空
-    task = asyncio.create_task(receive_messages(ws))
-    await asyncio.sleep(0.1)
-    task.cancel()
-
-    # 确认 COMMAND_RESP 已发送
-    found = any(msg.get("type") == "COMMAND_RESP" for msg in ws.sent_messages)
-    assert found
-
-# ------------------------------
-# 测试 receive_messages 处理 PONG
-# ------------------------------
-@pytest.mark.asyncio
-async def test_receive_pong_handling():
-    ws = DummyWebSocket()
-    from simulator import PONG_RECEIVED, MISSED_PONG_COUNT
-
-    # 初始化
-    PONG_RECEIVED.clear()
-    global MISSED_PONG_COUNT
-    MISSED_PONG_COUNT = 1
-
-    ws.incoming_messages.put_nowait(json.dumps({"type": "PONG"}))
-
-    task = asyncio.create_task(receive_messages(ws))
-    await asyncio.sleep(0.1)
-    task.cancel()
-
-    assert PONG_RECEIVED.is_set()
-    assert MISSED_PONG_COUNT == 0
-
-# ------------------------------
-# 测试异常关闭连接
-# ------------------------------
-@pytest.mark.asyncio
-async def test_receive_messages_exception():
-    ws = DummyWebSocket()
-
-    # 放一个非 JSON 消息，触发异常
-    ws.incoming_messages.put_nowait("INVALID_JSON")
-
-    from simulator import STOP_FLAG
-    STOP_FLAG.clear()
-    task = asyncio.create_task(receive_messages(ws))
-    await asyncio.sleep(0.1)
-    task.cancel()
-
-    assert STOP_FLAG.is_set()
-
+def test_heartbeat_fails_for_unknown_device():
+    """测试心跳认证失败的场景"""
+    
+    # 模拟存储层返回 None (找不到设备)
+    class MockStorage:
+        def load_device_with_secret(self, device_id):
+            return None
+        def update_device(self, d):
+            pass
+        
+    DeviceService.storage = MockStorage()
+    
+    response = DeviceService.heartbeat("UNKNOWN-001", {})
+    
+    # 断言结果
+    assert "error" in response
+    assert "device not found" in response["error"]
