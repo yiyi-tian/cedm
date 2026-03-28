@@ -1,34 +1,55 @@
-import time
-from datetime import datetime
+import asyncio
 from services.device_service import DeviceService
+from storage.redis_client import RedisClient
 
-HEARTBEAT_TIMEOUT = 30  # 秒
-CHECK_INTERVAL = 10    # 扫描周期
+CHECK_INTERVAL = 5
 
-def offline_checker():
 
-    while True:
-        now = datetime.now()
+async def offline_checker(app):
+    print("🚀 offline checker started")
 
-        devices = DeviceService.get_all_devices()
+    r = RedisClient.get()
 
-        for d in devices:
-            if d["status"] != "ONLINE":
+    try:
+        while not app.ctx.stop_event.is_set():
+
+            try:
+                device_ids = await r.smembers("online_devices")
+            except Exception as e:
+                print(f"❌ Redis error: {e}")
+                await asyncio.sleep(2)
                 continue
 
-            last = d.get("last_heartbeat")
-            if not last:
-                continue
+            for device_id in device_ids:
+                try:
+                    key = f"device:{device_id}:heartbeat"
 
-            last_time = datetime.fromisoformat(last)
-            delta = (now - last_time).total_seconds()
+                    exists = await r.exists(key)
 
-            if delta > HEARTBEAT_TIMEOUT:
-                DeviceService.change_status( 
-                    d["device_id"],
-                    "OFFLINE",
-                    reason="heartbeat timeout"
+                    if not exists:
+                        print(f"⚠️ Device {device_id} offline")
+
+                        await DeviceService.change_status(
+                            device_id,
+                            "OFFLINE",
+                            reason="heartbeat timeout"
+                        )
+
+                        await r.srem("online_devices", device_id)
+
+                except Exception as e:
+                    print(f"❌ offline check error: {e}")
+
+            try:
+                await asyncio.wait_for(
+                    app.ctx.stop_event.wait(),
+                    timeout=CHECK_INTERVAL
                 )
-                print(f"⚠️ Device {d['device_id']} OFFLINE")
+            except asyncio.TimeoutError:
+                pass
 
-        time.sleep(CHECK_INTERVAL)
+    except asyncio.CancelledError:
+        print("⚠️ Offline checker force cancelled")
+
+    finally:
+        print("✅ Offline checker stopped")

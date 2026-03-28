@@ -1,110 +1,146 @@
-# storage/group_storage.py
 from storage.mysql_storage_base import MySQLStorageBase
+from storage.redis_client import RedisClient
 import uuid
-import mysql.connector
+
 
 class GroupStorage(MySQLStorageBase):
-    FIELDNAMES = [
-        "group_id",
-        "group_name"
-    ]
     TABLE_NAME = "device_groups"
 
-    def __init__(self):
-        super().__init__()
-        self._create_table_if_not_exists()
-        print(f"✅ Group Storage: Table '{self.TABLE_NAME}' ready.")
+    async def init(self):
+        await self._create_table_if_not_exists()
 
-    def _create_table_if_not_exists(self):
-        """创建群组表（如果不存在）"""
-        create_table_query = f"""
-            CREATE TABLE IF NOT EXISTS {self.TABLE_NAME} (
-                group_id VARCHAR(50) PRIMARY KEY,
-                group_name VARCHAR(255) NOT NULL
-            );
+    async def _create_table_if_not_exists(self):
+        query = f"""
+        CREATE TABLE IF NOT EXISTS {self.TABLE_NAME} (
+            group_id VARCHAR(50) PRIMARY KEY,
+            group_name VARCHAR(255)
+        );
         """
-        try:
-            self.cursor.execute(create_table_query)
-            self.cnx.commit()
-        except Exception as e:
-            print(f"❌ Failed to create table {self.TABLE_NAME}: {e}")
-            raise
+        await self.execute_write(query)
 
-    def create_group(self, group_name):
-        """新增群组记录"""
-        if not self.cnx: return None
-        
+    # =========================
+    # 🔧 清洗数据（防 None）
+    # =========================
+    def _clean(self, data: dict):
+        return {k: v for k, v in data.items() if v is not None}
+
+    # =========================
+    # 创建组（DB + Redis）
+    # =========================
+    async def create_group(self, group_name):
         group_id = str(uuid.uuid4())[:8]
-        
-        insert_query = f"INSERT INTO {self.TABLE_NAME} (group_id, group_name) VALUES (%s, %s)"
-        data = (group_id, group_name)
-        
-        try:
-            self.cursor.execute(insert_query, data)
-            self.cnx.commit()
-            return {"group_id": group_id, "group_name": group_name}
-        except mysql.connector.IntegrityError:
-            # 理论上 group_id 是 UUID，重复几率极低，但可以捕获 group_name 唯一性等约束
-            print("❌ GroupStorage create_group error: Integrity constraint violated.")
-            self.cnx.rollback()
-            return None
-        except Exception as e:
-            print(f"❌ GroupStorage create_group error: {e}")
-            self.cnx.rollback()
-            return None
 
-    def list_groups(self):
-        """加载所有群组信息"""
-        if not self.cnx: return []
-        
-        select_query = f"SELECT {', '.join(self.FIELDNAMES)} FROM {self.TABLE_NAME}"
-        try:
-            self.cursor.execute(select_query)
-            return self.cursor.fetchall() 
-        except Exception as e:
-            print(f"❌ GroupStorage list_groups error: {e}")
+        query = f"""
+        INSERT INTO {self.TABLE_NAME}
+        VALUES (%s,%s)
+        """
+        await self.execute_write(query, (group_id, group_name))
+
+        r = RedisClient.get()
+
+        group_data = {
+            "group_id": group_id,
+            "group_name": group_name
+        }
+
+        group_data = self._clean(group_data)
+
+        # 写缓存
+        await r.hset(f"group:{group_id}", mapping=group_data)
+        await r.expire(f"group:{group_id}", 3600)
+
+        await r.sadd("groups", group_id)
+
+        return group_data
+
+    # =========================
+    # 查询（优先 Redis）
+    # =========================
+    async def list_groups(self):
+        r = RedisClient.get()
+
+        group_ids = await r.smembers("groups")
+
+        # ===== 1️⃣ Redis 命中 =====
+        if group_ids:
+            keys = [f"group:{gid}" for gid in group_ids]
+
+            # 🚀 批量 pipeline（关键优化）
+            pipe = r.pipeline()
+            for k in keys:
+                pipe.hgetall(k)
+
+            results = await pipe.execute()
+
+            return [g for g in results if g]
+
+        # ===== 2️⃣ Redis 没数据 → DB =====
+        results = await self.execute(
+            f"SELECT group_id, group_name FROM {self.TABLE_NAME}",
+            fetchall=True
+        )
+
+        if not results:
             return []
 
-    def update_group(self, group_id, new_group_name):
-        """更新群组名称"""
-        if not self.cnx: return False
-        
-        update_query = f"UPDATE {self.TABLE_NAME} SET group_name = %s WHERE group_id = %s"
-        data = (new_group_name, group_id)
-        
-        try:
-            self.cursor.execute(update_query, data)
-            self.cnx.commit()
-            return self.cursor.rowcount > 0
-        except Exception as e:
-            print(f"❌ GroupStorage update_group error: {e}")
-            self.cnx.rollback()
-            return False
+        # ===== 3️⃣ 回填 Redis =====
+        pipe = r.pipeline()
 
-    def delete_group(self, group_id):
-        """删除群组记录"""
-        if not self.cnx: return False
-        
-        delete_query = f"DELETE FROM {self.TABLE_NAME} WHERE group_id = %s"
-        
-        try:
-            self.cursor.execute(delete_query, (group_id,))
-            self.cnx.commit()
-            return self.cursor.rowcount > 0
-        except Exception as e:
-            print(f"❌ GroupStorage delete_group error: {e}")
-            self.cnx.rollback()
-            return False
-            
-    def get_group_name(self, group_id):
-        """根据 ID 获取群组名称"""
-        if not self.cnx: return None
-        
-        select_query = f"SELECT group_name FROM {self.TABLE_NAME} WHERE group_id = %s"
-        try:
-            self.cursor.execute(select_query, (group_id,))
-            result = self.cursor.fetchone()
-            return result["group_name"] if result else None
-        except Exception as e:
-            print(f"❌ GroupStorage get_group_name error: {e}")
-            return None
+        for g in results:
+            g = self._clean(g)
+
+            pipe.hset(f"group:{g['group_id']}", mapping=g)
+            pipe.expire(f"group:{g['group_id']}", 3600)
+            pipe.sadd("groups", g["group_id"])
+
+        await pipe.execute()
+
+        return results
+
+    # =========================
+    # 更新（DB + Redis）
+    # =========================
+    async def update_group(self, group_id, new_group_name):
+        query = f"""
+        UPDATE {self.TABLE_NAME}
+        SET group_name=%s
+        WHERE group_id=%s
+        """
+        await self.execute_write(query, (new_group_name, group_id))
+
+        r = RedisClient.get()
+
+        group_data = {
+            "group_id": group_id,
+            "group_name": new_group_name
+        }
+
+        group_data = self._clean(group_data)
+
+        # 覆盖缓存（比局部更新安全）
+        await r.hset(f"group:{group_id}", mapping=group_data)
+        await r.expire(f"group:{group_id}", 3600)
+
+        return True
+
+    # =========================
+    # 删除（DB + Redis + 关系清理）
+    # =========================
+    async def delete_group(self, group_id):
+        query = f"DELETE FROM {self.TABLE_NAME} WHERE group_id=%s"
+        await self.execute_write(query, (group_id,))
+
+        r = RedisClient.get()
+
+        pipe = r.pipeline()
+
+        # 删除 group 缓存
+        pipe.delete(f"group:{group_id}")
+        pipe.srem("groups", group_id)
+
+        # 删除 group 下设备关系
+        pipe.delete(f"group:{group_id}:devices")
+
+        await pipe.execute()
+
+        return True

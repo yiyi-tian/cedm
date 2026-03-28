@@ -1,91 +1,142 @@
-# storage/event_storage.py
 from storage.mysql_storage_base import MySQLStorageBase
+from storage.redis_client import RedisClient
 import uuid
 from datetime import datetime
+import json
+
 
 class EventStorage(MySQLStorageBase):
-    FIELDNAMES = [
-        "event_id",
-        "device_id",
-        "event_type",
-        "detail",
-        "timestamp",
-        "latency_sec" 
-    ]
     TABLE_NAME = "device_events"
 
-    def __init__(self):
-        super().__init__()
-        self._create_table_if_not_exists()
-        print(f"✅ Event Storage: Table '{self.TABLE_NAME}' ready.")
+    async def init(self):
+        await self._create_table_if_not_exists()
 
-    def _create_table_if_not_exists(self):
-        """创建事件表（如果不存在）"""
-
-        create_table_query = f"""
+    async def _create_table_if_not_exists(self):
+        query = f"""
         CREATE TABLE IF NOT EXISTS {self.TABLE_NAME} (
             id INT AUTO_INCREMENT PRIMARY KEY,
-            event_id VARCHAR(255) NOT NULL,
-            device_id VARCHAR(255) NOT NULL,
+            event_id VARCHAR(255),
+            device_id VARCHAR(255),
             event_type VARCHAR(100),
             detail TEXT,
-            timestamp DATETIME NOT NULL,
-            # 【新增字段】：网络延迟，允许为空（不是所有事件都有延迟）
-            latency_sec FLOAT NULL, 
-
-            INDEX idx_device_id (device_id)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            timestamp DATETIME,
+            latency_sec FLOAT,
+            INDEX idx_device_id (device_id),
+            INDEX idx_timestamp (timestamp)
+        );
         """
-        try:
-            self.cursor.execute(create_table_query)
-            self.cnx.commit()
-        except Exception as e:
-            print(f"❌ Failed to create table {self.TABLE_NAME}: {e}")
-            raise
+        await self.execute_write(query)
 
-    def log(self, device_id, event_type, detail="", latency_sec=None):
-        """记录单个事件到数据库，【新增 latency_sec 参数】"""
-        if not self.cnx:
-            return
+    # =========================
+    # 🔧 清洗数据（避免 None 问题）
+    # =========================
+    def _clean_event(self, event: dict):
+        return {
+            k: v for k, v in event.items()
+            if v is not None
+        }
 
-        event_data = {
+    # =========================
+    # 写入（Redis + MySQL）
+    # =========================
+    async def log(self, device_id, event_type, detail="", latency_sec=None):
+        event = {
             "event_id": str(uuid.uuid4()),
             "device_id": device_id,
             "event_type": event_type,
             "detail": detail,
-            "timestamp": datetime.now(),
+            "timestamp": datetime.now().isoformat(),
             "latency_sec": latency_sec
         }
 
-        columns = ", ".join(self.FIELDNAMES)
-        placeholders = ", ".join(["%s"] * len(self.FIELDNAMES))
-        insert_query = f"""
-            INSERT INTO {self.TABLE_NAME} ({columns})
-            VALUES ({placeholders})
+        clean_event = self._clean_event(event)
+
+        r = RedisClient.get()
+        key = f"device:{device_id}:events"
+
+        # ===== 1️⃣ 写 Redis =====
+        await r.lpush(key, json.dumps(clean_event))
+        await r.ltrim(key, 0, 99)
+        await r.expire(key, 3600)  # ✅ 防止缓存永久存在
+
+        # ===== 2️⃣ 写 MySQL =====
+        query = f"""
+        INSERT INTO {self.TABLE_NAME}
+        (event_id, device_id, event_type, detail, timestamp, latency_sec)
+        VALUES (%s,%s,%s,%s,%s,%s)
         """
 
-        data = [event_data[k] for k in self.FIELDNAMES]
+        data = (
+            event["event_id"],
+            device_id,
+            event_type,
+            detail,
+            datetime.fromisoformat(event["timestamp"]),
+            latency_sec
+        )
 
-        try:
-            self.cursor.execute(insert_query, data)
-            self.cnx.commit()
-        except Exception as e:
-            print(f"❌ EventStorage log error: {e}")
-            self.cnx.rollback()
+        await self.execute_write(query, data)
 
-    def query_by_device(self, device_id):
-        if not self.cnx:
-            return []
+    # =========================
+    # 查询（优先 Redis）
+    # =========================
+    async def query_by_device(self, device_id, limit=50):
+        r = RedisClient.get()
+        key = f"device:{device_id}:events"
 
-        select_query = f"""
-            SELECT {', '.join(self.FIELDNAMES)}
-            FROM {self.TABLE_NAME}
-            WHERE device_id = %s
-            ORDER BY timestamp DESC
+        # ===== 1️⃣ 查 Redis =====
+        cached = await r.lrange(key, 0, limit - 1)
+        if cached:
+            return [json.loads(e) for e in cached]
+
+        # ===== 2️⃣ 查 MySQL =====
+        query = f"""
+        SELECT event_id, device_id, event_type, detail, timestamp, latency_sec
+        FROM {self.TABLE_NAME}
+        WHERE device_id=%s
+        ORDER BY timestamp DESC
+        LIMIT %s
         """
-        try:
-            self.cursor.execute(select_query, (device_id,))
-            return self.cursor.fetchall()
-        except Exception as e:
-            print(f"❌ EventStorage query_by_device error: {e}")
+
+        results = await self.execute(query, (device_id, limit), fetchall=True)
+
+        if not results:
             return []
+
+        # ===== 3️⃣ 统一格式（关键）=====
+        formatted = []
+        for row in results:
+            event = {
+                "event_id": row["event_id"],
+                "device_id": row["device_id"],
+                "event_type": row["event_type"],
+                "detail": row["detail"],
+                "timestamp": row["timestamp"].isoformat() if row["timestamp"] else None,
+                "latency_sec": row["latency_sec"]
+            }
+
+            event = self._clean_event(event)
+            formatted.append(event)
+
+        # ===== 4️⃣ 回填 Redis =====
+        for e in reversed(formatted):  # 保证顺序一致
+            await r.lpush(key, json.dumps(e))
+
+        await r.ltrim(key, 0, 99)
+        await r.expire(key, 3600)
+
+        return formatted
+
+    # =========================
+    # 可选：清空某设备事件
+    # =========================
+    async def clear_device_events(self, device_id):
+        r = RedisClient.get()
+        key = f"device:{device_id}:events"
+
+        # 删除 Redis
+        await r.delete(key)
+
+        # 删除 MySQL
+        query = f"DELETE FROM {self.TABLE_NAME} WHERE device_id=%s"
+        await self.execute_write(query, (device_id,))

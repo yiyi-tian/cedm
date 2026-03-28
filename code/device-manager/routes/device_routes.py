@@ -2,6 +2,7 @@ from sanic import Blueprint
 from sanic.response import json
 from services.device_service import DeviceService
 from services.websocket_service import publish_command
+from storage.redis_client import RedisClient
 
 device_bp = Blueprint("device", url_prefix="/devices")
 group_bp = Blueprint("group", url_prefix="/groups")
@@ -13,133 +14,94 @@ group_bp = Blueprint("group", url_prefix="/groups")
 
 @device_bp.get("/")
 async def list_devices(request):
-    devices = DeviceService.list_devices()
+    devices = await DeviceService.list_devices()
     return json(devices)
 
 
 @device_bp.post("/")
 async def register_device(request):
-    data = request.json
-    result = DeviceService.register_device(data)
-    return json(result)
+    data = request.json or {}
+    result = await DeviceService.register_device(data)
+
+    status = 400 if "error" in result else 200
+    return json(result, status=status)
+
+
+@device_bp.get("/<device_id>")
+async def get_device_detail(request, device_id):
+    device = await DeviceService.get_device_by_id(device_id)
+
+    if not device:
+        return json({"error": "device not found"}, status=404)
+
+    device.pop("secret_key", None)
+    return json(device)
 
 
 @device_bp.put("/<device_id>")
 async def update_device_metadata(request, device_id):
     data = request.json or {}
-    result = DeviceService.update_device_metadata(device_id, data)
+    result = await DeviceService.update_device_metadata(device_id, data)
 
-    if "error" in result:
-        return json(result, status=404)
-
-    return json(result)
+    status = 404 if "error" in result else 200
+    return json(result, status=status)
 
 
 @device_bp.delete("/<device_id>")
 async def deregister_device(request, device_id):
-    result = DeviceService.deregister_device(device_id)
+    result = await DeviceService.deregister_device(device_id)
 
-    if "error" in result:
-        return json(result, status=404)
-
-    return json(result)
+    status = 404 if "error" in result else 200
+    return json(result, status=status)
 
 
-@device_bp.get("/<device_id>")
-async def get_device_detail(request, device_id):
-    device = DeviceService.get_device_by_id(device_id)
-
-    if device:
-        response_data = device.copy()
-        response_data.pop("secret_key", None)
-        return json(response_data)
-
-    return json({"error": "device not found"}, status=404)
-
-
+# =========================
+# 心跳（REST备用）
+# =========================
 @device_bp.post("/<device_id>/heartbeat")
 async def heartbeat(request, device_id):
     data = request.json or {}
-    result = DeviceService.heartbeat(device_id, data)
+    result = await DeviceService.heartbeat(device_id, data)
     return json(result)
 
 
+# =========================
+# 设备事件
+# =========================
 @device_bp.get("/<device_id>/events")
 async def get_device_events(request, device_id):
-    es = DeviceService.get_event_storage()
-
+    es = await DeviceService.get_event_storage()
     if not es:
-        return json([])  # TESTING 模式
+        return json([])
 
-    events = es.query_by_device(device_id)
+    events = await es.query_by_device(device_id)
     return json(events)
 
 
+# =========================
+# 状态变更
+# =========================
 @device_bp.post("/<device_id>/status")
 async def update_device_status(request, device_id):
     data = request.json or {}
-    new_status = data.get("status")
-    reason = data.get("reason", "")
 
+    new_status = data.get("status")
     if not new_status:
         return json({"error": "status required"}, status=400)
 
-    result = DeviceService.change_status(device_id, new_status, reason)
-    return json(result)
+    result = await DeviceService.change_status(
+        device_id,
+        new_status,
+        data.get("reason", "")
+    )
+
+    status = 404 if "error" in result else 200
+    return json(result, status=status)
 
 
 # =========================
-# Group APIs
+# 🚀 单设备命令（修复版）
 # =========================
-
-@group_bp.post("/")
-async def create_group(request):
-    data = request.json
-    group_name = data.get("group_name")
-
-    if not group_name:
-        return json({"error": "group_name required"}, status=400)
-
-    result = DeviceService.create_group(group_name)
-    return json(result)
-
-
-@group_bp.get("/")
-async def list_groups(request):
-    groups = DeviceService.list_groups()
-    return json(groups)
-
-
-@group_bp.put("/<group_id>")
-async def update_group(request, group_id):
-    data = request.json
-    new_group_name = data.get("group_name")
-
-    if not new_group_name:
-        return json({"error": "group_name required"}, status=400)
-
-    result = DeviceService.update_group(group_id, new_group_name)
-
-    if "error" in result:
-        return json(result, status=404)
-
-    return json(result)
-
-
-@group_bp.delete("/<group_id>")
-async def delete_group(request, group_id):
-    result = DeviceService.delete_group(group_id)
-
-    if "error" in result:
-        return json(result, status=404)
-
-    return json(result)
-
-
-# =========================
-# Command API（WebSocket联动）
-# =========================
-
 @device_bp.post("/<device_id>/command")
 async def send_command(request, device_id):
     data = request.json or {}
@@ -149,28 +111,94 @@ async def send_command(request, device_id):
     if not command_type:
         return json({"error": "command_type required"}, status=400)
 
-    # 1️⃣ 校验设备是否存在
-    devices = DeviceService.list_devices()
-    if not any(d["device_id"] == device_id for d in devices):
-        return json({"error": "device not registered"}, status=404)
+    # 检查设备存在
+    device = await DeviceService.get_device_by_id(device_id)
+    if not device:
+        return json({"error": "device not found"}, status=404)
 
-    # 2️⃣ 发送命令
-    command_id = publish_command(device_id, command_type, value)
+    command_id = await publish_command(
+        request.app,
+        device_id,
+        command_type,
+        value
+    )
 
     if not command_id:
-        return json({"error": "device not connected via WebSocket"}, status=503)
+        return json({"error": "device offline"}, status=503)
 
-    # 3️⃣ 记录事件
-    es = DeviceService.get_event_storage()
+    es = await DeviceService.get_event_storage()
     if es:
-        es.log(
-            device_id,
-            "COMMAND_SENT",
-            f"type={command_type}, value={value}"
-        )
+        await es.log(device_id, "COMMAND_SENT", command_type)
 
     return json({
         "msg": "command sent",
-        "command_id": command_id,
-        "device_id": device_id
+        "command_id": command_id
+    })
+
+
+# =========================
+# Group APIs
+# =========================
+
+@group_bp.post("/")
+async def create_group(request):
+    data = request.json or {}
+    name = data.get("group_name")
+
+    if not name:
+        return json({"error": "group_name required"}, status=400)
+
+    gs = await DeviceService.get_group_storage()
+    result = await gs.create_group(name)
+
+    return json(result)
+
+
+@group_bp.get("/")
+async def list_groups(request):
+    gs = await DeviceService.get_group_storage()
+    groups = await gs.list_groups()
+    return json(groups)
+
+
+@group_bp.put("/<group_id>")
+async def update_group(request, group_id):
+    data = request.json or {}
+    name = data.get("group_name")
+
+    if not name:
+        return json({"error": "group_name required"}, status=400)
+
+    gs = await DeviceService.get_group_storage()
+    success = await gs.update_group(group_id, name)
+
+    if not success:
+        return json({"error": "group not found"}, status=404)
+
+    return json({"msg": "group updated"})
+
+
+@group_bp.delete("/<group_id>")
+async def delete_group(request, group_id):
+    gs = await DeviceService.get_group_storage()
+    success = await gs.delete_group(group_id)
+
+    if not success:
+        return json({"error": "group not found"}, status=404)
+
+    return json({"msg": "group deleted"})
+
+
+# =========================
+# Group 设备列表
+# =========================
+@group_bp.get("/<group_id>/devices")
+async def get_group_devices(request, group_id):
+    r = RedisClient.get()
+
+    device_ids = await r.smembers(f"group:{group_id}:devices")
+
+    return json({
+        "group_id": group_id,
+        "devices": list(device_ids)
     })

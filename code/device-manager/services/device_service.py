@@ -1,307 +1,266 @@
-# services/device_service.py
-
-from models.device import Device
-from datetime import datetime
+import json
 import os
+import asyncio
+from datetime import datetime
+from models.device import Device
+from storage.redis_client import RedisClient
 
-# =========================
-# 测试模式标志
-# =========================
-TESTING = os.environ.get("TESTING") == "1"
-
-if not TESTING:
+try:
     from storage.db_storage import DBStorage
     from storage.event_storage import EventStorage
     from storage.group_storage import GroupStorage
+except ImportError:
+    DBStorage = EventStorage = GroupStorage = None
 
 
-# =========================
-# DeviceService 类
-# =========================
 class DeviceService:
-    # =========================
-    # 延迟初始化存储
-    # =========================
     _storage = None
     _event_storage = None
     _group_storage = None
 
-    HEARTBEAT_TIMEOUT = 30
+    HEARTBEAT_TTL = 30
 
-    VALID_TRANSITIONS = {
-        "OFFLINE": ["ONLINE", "FAULT", "RETIRED"],
-        "ONLINE": ["OFFLINE", "FAULT", "RETIRED"],
-        "FAULT": ["ONLINE", "OFFLINE", "RETIRED"],
-        "RETIRED": []
-    }
-
-    # =========================
-    # Storage 获取方法
-    # =========================
-    @classmethod
-    def get_storage(cls):
-        if TESTING:
-            return None
-        if cls._storage is None:
-            cls._storage = DBStorage()
-        return cls._storage
+    _init_lock = asyncio.Lock()
 
     @classmethod
-    def get_event_storage(cls):
-        if TESTING:
-            return None
-        if cls._event_storage is None:
-            cls._event_storage = EventStorage()
-        return cls._event_storage
+    async def get_storage(cls):
+        async with cls._init_lock:
+            if cls._storage is None and DBStorage:
+                cls._storage = DBStorage()
+                await cls._storage.init()
+            return cls._storage
 
     @classmethod
-    def get_group_storage(cls):
-        if TESTING:
-            return None
-        if cls._group_storage is None:
-            cls._group_storage = GroupStorage()
-        return cls._group_storage
+    async def get_event_storage(cls):
+        async with cls._init_lock:
+            if cls._event_storage is None and EventStorage:
+                cls._event_storage = EventStorage()
+                await cls._event_storage.init()
+            return cls._event_storage
+
+    @classmethod
+    async def get_group_storage(cls):
+        async with cls._init_lock:
+            if cls._group_storage is None and GroupStorage:
+                cls._group_storage = GroupStorage()
+                await cls._group_storage.init()
+            return cls._group_storage
 
     # =========================
-    # 设备注册
+    # 🔥 新增：只查数据库（AUTH专用）
     # =========================
     @classmethod
-    def register_device(cls, data):
-        if TESTING:
-            return {
-                "msg": "device registered",
-                "device_id": data.get("device_id"),
-                "status": "OFFLINE"
-            }
+    async def get_device_by_id_db(cls, device_id):
+        storage = await cls.get_storage()
+        return await storage.execute(
+            "SELECT * FROM devices WHERE device_id=%s",
+            (device_id,),
+            fetchone=True
+        )
 
-        storage = cls.get_storage()
-        es = cls.get_event_storage()
+    # =========================
+    # 注册
+    # =========================
+    @classmethod
+    async def register_device(cls, data):
+        storage = await cls.get_storage()
+        es = await cls.get_event_storage()
+        r = RedisClient.get()
 
-        if not storage:
-            return {"error": "storage unavailable"}
+        device_id = data.get("device_id")
+        if not device_id:
+            return {"error": "device_id required"}
 
-        if storage.load_device_with_secret(data.get("device_id")):
+        if await storage.get(device_id):
             return {"error": "device already registered"}
 
         secret_key = data.get("secret_key")
         if not secret_key:
-            return {"error": "secret_key is required"}
+            return {"error": "secret_key required"}
 
         device = Device(
-            device_id=data.get("device_id"),
+            device_id=device_id,
             device_type=data.get("device_type"),
             status="OFFLINE",
             group_id=data.get("group_id"),
             secret_key=secret_key
         )
 
-        storage.save(device)
+        await storage.save(device)
+
+        if device.group_id:
+            await r.sadd(f"group:{device.group_id}:devices", device_id)
 
         if es:
-            es.log(
-                device.device_id,
-                "REGISTER",
-                f"type={device.device_type}, group={device.group_id or 'none'}"
-            )
+            await es.log(device_id, "REGISTER", "Device created")
 
-        return {
-            "msg": "device registered",
-            "device_id": device.device_id,
-            "status": device.status
-        }
+        return {"msg": "device registered", "device_id": device_id}
 
     # =========================
-    # 设备认证
+    # 🔥 AUTH（重大修复）
     # =========================
     @classmethod
-    def authenticate_device(cls, device_id, secret_key):
-        if TESTING:
-            return True
+    async def authenticate_device(cls, device_id, secret_key):
+        es = await cls.get_event_storage()
 
-        storage = cls.get_storage()
-        es = cls.get_event_storage()
+        try:
+            # ❗🔥 只查 MySQL，不走 Redis
+            d = await cls.get_device_by_id_db(device_id)
 
-        if not storage:
-            return False
-
-        d = storage.load_device_with_secret(device_id)
-
-        if d:
-            if d.get("secret_key") == secret_key:
-                if es:
-                    es.log(device_id, "AUTH_SUCCESS", "Device connected successfully.")
-                return True
-            else:
-                if es:
-                    es.log(device_id, "AUTH_FAIL", "Secret key mismatch.")
+            if not d:
+                if es: await es.log(device_id, "AUTH_FAIL", "not found")
                 return False
 
-        if es:
-            es.log("SYSTEM", "AUTH_FAIL", f"Unknown device: {device_id}")
-        return False
+            if d.get("secret_key") != secret_key:
+                if es: await es.log(device_id, "AUTH_FAIL", "wrong key")
+                return False
+
+            if es: await es.log(device_id, "AUTH_SUCCESS", "")
+
+            return True
+
+        except Exception as e:
+            print(f"⚠️ Auth query error: {e}")
+            return False
 
     # =========================
-    # 查询设备（核心优化🔥）
-    # =========================
-    @classmethod
-    def list_devices(cls):
-        if TESTING:
-            return [{"device_id": "device_123", "status": "ONLINE"}]
-
-        storage = cls.get_storage()
-        if not storage:
-            return []
-
-        return storage.load_all()
-
-    @classmethod
-    def get_all_devices(cls):
-        """兼容旧接口"""
-        return cls.list_devices()
-
-    # =========================
-    # 获取单个设备
+    # 更新元数据
     # =========================
     @classmethod
-    def get_device_by_id(cls, device_id):
-        if TESTING:
-            return {"device_id": device_id}
+    async def update_device_metadata(cls, device_id, data):
+        storage = await cls.get_storage()
+        es = await cls.get_event_storage()
+        r = RedisClient.get()
 
-        storage = cls.get_storage()
-        if not storage:
-            return None
-
-        d = storage.load_device_with_secret(device_id)
-
-        if d:
-            d.pop("secret_key", None)
-            return d
-
-        return None
-
-    # =========================
-    # 更新设备元数据
-    # =========================
-    @classmethod
-    def update_device_metadata(cls, device_id, data):
-        if TESTING:
-            return {"msg": "metadata updated", "device_id": device_id}
-
-        storage = cls.get_storage()
-        es = cls.get_event_storage()
-
-        if not storage:
-            return {"error": "storage unavailable"}
-
-        d = storage.load_device_with_secret(device_id)
-
+        d = await storage.get(device_id)
         if not d:
             return {"error": "device not found"}
 
-        old_info = f"type={d['device_type']}, group={d.get('group_id')}"
+        old_group = d.get("group_id")
 
         if "device_type" in data:
             d["device_type"] = data["device_type"]
-
         if "group_id" in data:
             d["group_id"] = data["group_id"]
 
-        storage.update_device(d)
+        await storage.update(device_id, d)
+
+        if "group_id" in data:
+            new_group = data["group_id"]
+            if old_group:
+                await r.srem(f"group:{old_group}:devices", device_id)
+            if new_group:
+                await r.sadd(f"group:{new_group}:devices", device_id)
 
         if es:
-            new_info = f"type={d['device_type']}, group={d.get('group_id')}"
-            es.log(device_id, "METADATA_UPDATE", f"{old_info} -> {new_info}")
+            await es.log(device_id, "METADATA_UPDATE", "updated")
 
-        return {"msg": "metadata updated", "device_id": device_id}
+        return {"msg": "metadata updated"}
 
     # =========================
     # 删除设备
     # =========================
     @classmethod
-    def deregister_device(cls, device_id):
-        if TESTING:
-            return {"msg": "device deregistered", "device_id": device_id}
+    async def deregister_device(cls, device_id):
+        storage = await cls.get_storage()
+        es = await cls.get_event_storage()
+        r = RedisClient.get()
 
-        storage = cls.get_storage()
-        es = cls.get_event_storage()
+        d = await storage.get(device_id)
+        if not d:
+            return {"error": "device not found"}
 
-        if not storage:
-            return {"error": "storage unavailable"}
+        await storage.delete(device_id)
 
-        success = storage.delete_device(device_id)
+        # 🔥 强制清理缓存（避免复活）
+        await r.delete(f"device:{device_id}")
+        await r.delete(f"device:{device_id}:heartbeat")
+        await r.srem("online_devices", device_id)
 
-        if success:
-            if es:
-                es.log(device_id, "DEREGISTER", "Device removed")
-            return {"msg": "device deregistered", "device_id": device_id}
+        if d.get("group_id"):
+            await r.srem(f"group:{d['group_id']}:devices", device_id)
 
-        return {"error": "device not found"}
+        if es:
+            await es.log(device_id, "DEREGISTER", "removed")
+
+        return {"msg": "device removed"}
 
     # =========================
     # 心跳
     # =========================
     @classmethod
-    def heartbeat(cls, device_id, payload):
-        if TESTING:
-            return {"msg": "heartbeat ok"}
+    async def heartbeat(cls, device_id, payload):
+        storage = await cls.get_storage()
+        es = await cls.get_event_storage()
+        r = RedisClient.get()
 
-        storage = cls.get_storage()
-        es = cls.get_event_storage()
-
-        if not storage:
-            return {"error": "storage unavailable"}
-
-        d = storage.load_device_with_secret(device_id)
-
+        d = await storage.get(device_id)
         if not d:
             return {"error": "device not found"}
 
-        old_status = d["status"]
-        now = datetime.now()
+        now = datetime.now().isoformat()
 
-        d["last_heartbeat"] = now.isoformat()
+        await r.set(f"device:{device_id}:heartbeat", now, ex=cls.HEARTBEAT_TTL)
+        await r.sadd("online_devices", device_id)
 
-        if old_status == "OFFLINE":
+        if d.get("status") == "OFFLINE":
             d["status"] = "ONLINE"
+            d["last_heartbeat"] = now
+            await storage.update(device_id, d)
 
-        storage.update_device(d)
+            # 🔥 同步缓存
+            await r.hset(f"device:{device_id}", mapping={
+                "status": "ONLINE",
+                "last_heartbeat": now
+            })
 
-        if es:
-            es.log(device_id, "HEARTBEAT", f"{old_status}->{d['status']}")
+            if es:
+                await es.log(device_id, "ONLINE", "heartbeat")
 
-        return {"msg": "heartbeat received"}
+        return {"msg": "heartbeat ok"}
 
     # =========================
     # 状态变更
     # =========================
     @classmethod
-    def change_status(cls, device_id, new_status, reason=""):
-        storage = cls.get_storage()
-        es = cls.get_event_storage()
+    async def change_status(cls, device_id, new_status, reason=""):
+        storage = await cls.get_storage()
+        es = await cls.get_event_storage()
+        r = RedisClient.get()
 
-        if not storage:
-            return {"error": "storage unavailable"}
-
-        device = storage.get(device_id)
-        if not device:
+        d = await storage.get(device_id)
+        if not d:
             return {"error": "device not found"}
 
-        old_status = device.get("status", "UNKNOWN")
+        old = d.get("status")
+        d["status"] = new_status
+        await storage.update(device_id, d)
 
-        device["status"] = new_status
-        device["last_update"] = datetime.now().isoformat()
+        # 🔥 同步缓存
+        await r.hset(f"device:{device_id}", mapping={
+            "status": new_status
+        })
 
-        storage.update(device_id, device)
+        if new_status == "OFFLINE":
+            await r.srem("online_devices", device_id)
 
         if es:
-            es.log(
-                device_id,
-                "STATUS_CHANGE",
-                f"{old_status} -> {new_status}, reason={reason}"
-            )
+            await es.log(device_id, "STATUS_CHANGE", f"{old}->{new_status} ({reason})")
 
-        return {
-            "device_id": device_id,
-            "old_status": old_status,
-            "new_status": new_status
-        }
+        return {"msg": "status updated"}
+
+    # =========================
+    # 查询
+    # =========================
+    @classmethod
+    async def list_devices(cls):
+        storage = await cls.get_storage()
+        return await storage.list()
+
+    @classmethod
+    async def get_device_by_id(cls, device_id):
+        storage = await cls.get_storage()
+        d = await storage.get(device_id)
+        if d:
+            d.pop("secret_key", None)
+        return d
