@@ -7,7 +7,7 @@ import websockets
 # =========================
 # 配置
 # =========================
-URI = "ws://localhost:8000/ws/connect"
+URI = "ws://192.168.88.136:80/ws/connect"
 DEVICE_ID = "bike001"
 SECRET_KEY = "my_secure_key"
 
@@ -34,7 +34,7 @@ def log(msg):
 
 
 # =========================
-# 命令响应（🔥增强）
+# 命令响应
 # =========================
 async def send_command_response(ws, command_id, status=200, msg="OK"):
     await asyncio.sleep(random.uniform(0.1, 1.0))
