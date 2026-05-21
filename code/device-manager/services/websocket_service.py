@@ -209,6 +209,6 @@ def configure_websocket(app: Sanic):
 
     # 启动 Redis 订阅任务
     @app.listener("after_server_start")
-    async def start_ws_subscriber(app):
+    async def start_ws_subscriber(app, _):
         task = asyncio.create_task(command_subscriber(app))
         app.ctx.tasks.append(task)
