@@ -38,3 +38,4 @@ userAgent和BizServer是N：1的关系
 * 可执行文件rps：
     * ./rps start -c [config-path]
     * ./rps stop
+* config-path: /config/rps.conf
