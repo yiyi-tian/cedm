@@ -1,0 +1,196 @@
+#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "backend_pool.h"
+#include "common.h"
+#include "config.h"
+#include "protocol.h"
+#include "thread_pool.h"
+
+volatile int running = 1;
+
+static int g_listen_fd = -1;
+static queue_t* g_task_queue = NULL;
+static thread_pool_t* g_thread_pool = NULL;
+static rps_server_config_t g_server_config;
+
+static void signal_handler(int sig) {
+    (void)sig;
+    running = 0;
+}
+
+static void* worker_loop(void* arg) {
+    queue_t* task_queue = (queue_t*)arg;
+
+    while (1) {
+        int client_fd = queue_pop(task_queue);
+        if (client_fd == -1) {
+            break;
+        }
+        if (client_fd > 0) {
+            LOG("Worker handling fd=%d", client_fd);
+            handle_client(client_fd);
+        }
+    }
+
+    return NULL;
+}
+
+static int rps_server_init(const char* config_path) {
+    struct sockaddr_in server_addr;
+
+    if (parse_config_file(config_path, &g_server_config) < 0) {
+        return -1;
+    }
+
+    g_listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (g_listen_fd < 0) {
+        LOG("socket failed: errno=%d", errno);
+        return -1;
+    }
+
+    memset(&server_addr, 0, sizeof(server_addr));
+    server_addr.sin_family = AF_INET;
+    server_addr.sin_port = htons(g_server_config.listen_port);
+    if (inet_pton(AF_INET, g_server_config.listen_ip, &server_addr.sin_addr) <= 0) {
+        LOG("invalid listen_ip: %s", g_server_config.listen_ip);
+        close(g_listen_fd);
+        g_listen_fd = -1;
+        return -1;
+    }
+
+    int opt = 1;
+    setsockopt(g_listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    if (bind(g_listen_fd, (struct sockaddr*)&server_addr, sizeof(server_addr)) < 0) {
+        LOG("bind failed: errno=%d", errno);
+        close(g_listen_fd);
+        g_listen_fd = -1;
+        return -1;
+    }
+
+    if (listen(g_listen_fd, 1024) < 0) {
+        LOG("listen failed: errno=%d", errno);
+        close(g_listen_fd);
+        g_listen_fd = -1;
+        return -1;
+    }
+
+    init_backend_pool();
+
+    g_thread_pool = thread_pool_create(g_server_config.worker_count);
+    g_task_queue = queue_create();
+    if (!g_thread_pool || !g_task_queue) {
+        LOG("failed to create worker pool or queue");
+        return -1;
+    }
+
+    for (int i = 0; i < g_server_config.worker_count; i++) {
+        thread_pool_add_worker(g_thread_pool, worker_loop, (void*)g_task_queue);
+    }
+
+    LOG("RPS listening on %s:%d", g_server_config.listen_ip, g_server_config.listen_port);
+    return 0;
+}
+
+static void rps_server_shutdown(void) {
+    running = 0;
+
+    if (g_listen_fd >= 0) {
+        close(g_listen_fd);
+        g_listen_fd = -1;
+    }
+
+    if (g_task_queue && g_server_config.worker_count > 0) {
+        for (int i = 0; i < g_server_config.worker_count; i++) {
+            queue_push(g_task_queue, -1);
+        }
+    }
+
+    if (g_thread_pool) {
+        thread_pool_destroy(g_thread_pool);
+        g_thread_pool = NULL;
+    }
+
+    if (g_task_queue) {
+        queue_destroy(g_task_queue);
+        g_task_queue = NULL;
+    }
+
+    shutdown_backend_pool();
+    remove_pid_file();
+    LOG("RPS shutdown complete");
+}
+
+int main(int argc, char** argv) {
+    if (argc >= 2 && strcmp(argv[1], "stop") == 0) {
+        pid_t pid;
+        if (read_pid_file(&pid) < 0) {
+            LOG("No running rps process found");
+            return 1;
+        }
+        if (kill(pid, SIGINT) < 0) {
+            LOG("Failed to stop pid=%d errno=%d", (int)pid, errno);
+            return 1;
+        }
+        LOG("Stop signal sent to pid=%d", (int)pid);
+        return 0;
+    }
+
+    if (argc != 4 || strcmp(argv[1], "start") != 0 || strcmp(argv[2], "-c") != 0) {
+        LOG("Usage: ./rps_server start -c <config-path>");
+        LOG("   or: ./rps_server stop");
+        return 1;
+    }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+
+    running = 1;
+    if (rps_server_init(argv[3]) < 0) {
+        return 1;
+    }
+
+    if (create_pid_file() < 0) {
+        LOG("Failed to create pid file");
+        rps_server_shutdown();
+        return 1;
+    }
+
+    while (running) {
+        int client_fd;
+        struct sockaddr_in client_addr;
+        socklen_t client_len = sizeof(client_addr);
+
+        client_fd = accept(g_listen_fd, (struct sockaddr*)&client_addr, &client_len);
+        if (client_fd >= 0) {
+            LOG("Accepted client fd=%d from %s:%d", client_fd, inet_ntoa(client_addr.sin_addr), ntohs(client_addr.sin_port));
+            queue_push(g_task_queue, client_fd);
+        } else {
+            if (errno == EINTR && !running) {
+                break;
+            }
+            if (errno == EINTR) {
+                continue;
+            }
+            LOG("accept failed errno=%d", errno);
+        }
+    }
+
+    rps_server_shutdown();
+    return 0;
+}

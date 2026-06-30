@@ -2,4 +2,6 @@ venv/
 __pycache__/
 *.pyc
 .env
-.aider*
+rps.c
+*.o
+rps

@@ -12,15 +12,11 @@
 #include <pthread.h>
 #include <sys/time.h>
 #include <time.h>
+#include <sys/select.h>
+#include <fcntl.h>
+#include <stdarg.h>
 
-#define LOG(fmt, ...) \
-do { \
-    time_t now = time(NULL); \
-    struct tm *tm_info = localtime(&now); \
-    char time_buf[32]; \
-    strftime(time_buf, sizeof(time_buf), "%H:%M:%S", tm_info); \
-    printf("[%s] " fmt "\n", time_buf, ##__VA_ARGS__); \
-} while(0)
+#define LOG(fmt, ...) rps_log_record(fmt, ##__VA_ARGS__)
 
 #define MAX_HEADERS 64
 #define MAX_LINE 4096
@@ -62,6 +58,12 @@ typedef struct {
     char prefix[256];
 } route_entry_t;
 
+typedef struct {
+    char listen_ip[64];
+    int listen_port;
+    int worker_count;
+} rps_server_config_t;
+
 // 后端连接池条目
 typedef struct {
     backend_t backend;
@@ -97,6 +99,10 @@ typedef struct {
 } thread_pool_t;
 
 volatile int running = 1;
+static int g_listen_fd = -1;
+static queue_t* g_task_queue = NULL;
+static thread_pool_t* g_thread_pool = NULL;
+static rps_server_config_t g_server_config;
 
 // 新增函数声明
 void init_backend_pool();
@@ -147,6 +153,14 @@ void get_client_ip(int fd, char* ip);
 int contains_double_crlf(char* buffer, int len);
 static int find_crlf(char* buf, int start, int end);
 void handle_websocket(int client_fd, char* header_buffer);
+int tunnel_bidirectional(int fd1, int fd2);
+void rps_log_record(const char* fmt, ...);
+int rps_server_init(const char* config_path);
+void rps_server_shutdown();
+int parse_config_file(const char* config_path, rps_server_config_t* cfg);
+int create_pid_file();
+int read_pid_file(pid_t* pid_out);
+void remove_pid_file();
 
 // ============ 后端连接池实现 ============
 void init_backend_pool() {
@@ -210,6 +224,7 @@ void cleanup_idle_connections() {
 }
 
 int get_backend_conn(backend_t* backend) {
+    int new_fd = -1;
     pthread_mutex_lock(&g_backend_pool_mutex);
     
     // 查找可复用的空闲连接
@@ -246,10 +261,29 @@ int get_backend_conn(backend_t* backend) {
     }
     
     // 创建新连接
-    int new_fd = connect_backend(backend);
+    pthread_mutex_unlock(&g_backend_pool_mutex);
+
+    new_fd = connect_backend(backend);
     if (new_fd < 0) {
-        pthread_mutex_unlock(&g_backend_pool_mutex);
         return -1;
+    }
+
+    pthread_mutex_lock(&g_backend_pool_mutex);
+
+    // double-check: another thread may have inserted reusable connection while we connected
+    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
+        if (g_backend_pool[i].is_valid &&
+            !g_backend_pool[i].in_use &&
+            strcmp(g_backend_pool[i].backend.ip, backend->ip) == 0 &&
+            g_backend_pool[i].backend.port == backend->port) {
+            g_backend_pool[i].in_use = 1;
+            g_backend_pool[i].last_used = time(NULL);
+            g_backend_pool[i].request_count++;
+            int fd = g_backend_pool[i].fd;
+            close(new_fd);
+            pthread_mutex_unlock(&g_backend_pool_mutex);
+            return fd;
+        }
     }
     
     // 查找空位存储
@@ -407,7 +441,275 @@ void signal_handler(int sig) {
     running = 0;
 }
 
-int main() {
+void rps_log_record(const char* fmt, ...) {
+    time_t now = time(NULL);
+    struct tm tm_info;
+    char time_buf[32];
+    va_list args;
+
+    localtime_r(&now, &tm_info);
+    strftime(time_buf, sizeof(time_buf), "%H:%M:%S", &tm_info);
+
+    fprintf(stdout, "[%s] ", time_buf);
+    va_start(args, fmt);
+    vfprintf(stdout, fmt, args);
+    va_end(args);
+    fputc('\n', stdout);
+    fflush(stdout);
+}
+
+int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
+    FILE* fp = fopen(config_path, "r");
+    if (!fp) {
+        LOG("Failed to open config file: %s", config_path);
+        return -1;
+    }
+
+    memset(cfg, 0, sizeof(*cfg));
+    strcpy(cfg->listen_ip, "0.0.0.0");
+    cfg->listen_port = 8001;
+    cfg->worker_count = 20;
+    g_route_table_size = 0;
+
+    char line[1024];
+    while (fgets(line, sizeof(line), fp)) {
+        char* p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0' || *p == '\n' || *p == '#') continue;
+
+        char key[128];
+        if (sscanf(p, "%127[^=]", key) != 1) continue;
+        char* eq = strchr(p, '=');
+        if (!eq) continue;
+        char* value = eq + 1;
+
+        char* key_end = key + strlen(key) - 1;
+        while (key_end >= key && (*key_end == ' ' || *key_end == '\t')) {
+            *key_end-- = '\0';
+        }
+        while (*value == ' ' || *value == '\t') value++;
+        char* value_end = value + strlen(value) - 1;
+        while (value_end >= value && (*value_end == '\n' || *value_end == '\r' || *value_end == ' ' || *value_end == '\t')) {
+            *value_end-- = '\0';
+        }
+
+        if (strcmp(key, "listen_ip") == 0) {
+            strncpy(cfg->listen_ip, value, sizeof(cfg->listen_ip) - 1);
+        } else if (strcmp(key, "listen_port") == 0) {
+            cfg->listen_port = atoi(value);
+        } else if (strcmp(key, "worker_count") == 0) {
+            cfg->worker_count = atoi(value);
+        } else if (strncmp(key, "route", 5) == 0) {
+            if (g_route_table_size >= 100) continue;
+            char prefix[256], ip[64];
+            int port;
+            if (sscanf(value, "%255s %63s %d", prefix, ip, &port) == 3) {
+                strncpy(g_route_table[g_route_table_size].prefix, prefix, sizeof(g_route_table[g_route_table_size].prefix) - 1);
+                strncpy(g_route_table[g_route_table_size].backend.ip, ip, sizeof(g_route_table[g_route_table_size].backend.ip) - 1);
+                g_route_table[g_route_table_size].backend.port = port;
+                g_route_table_size++;
+            }
+        }
+    }
+
+    fclose(fp);
+
+    if (cfg->listen_port <= 0 || cfg->listen_port > 65535) {
+        LOG("Invalid listen_port in config");
+        return -1;
+    }
+    if (cfg->worker_count <= 0 || cfg->worker_count > 128) {
+        cfg->worker_count = 20;
+    }
+    if (g_route_table_size == 0) {
+        LOG("No routes found in config");
+        return -1;
+    }
+    return 0;
+}
+
+int create_pid_file() {
+    int fd = open("/tmp/rps.pid", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return -1;
+    char buf[64];
+    int len = snprintf(buf, sizeof(buf), "%d\n", (int)getpid());
+    if (write(fd, buf, len) != len) {
+        close(fd);
+        return -1;
+    }
+    close(fd);
+    return 0;
+}
+
+int read_pid_file(pid_t* pid_out) {
+    FILE* fp = fopen("/tmp/rps.pid", "r");
+    if (!fp) return -1;
+    int pid = 0;
+    if (fscanf(fp, "%d", &pid) != 1 || pid <= 0) {
+        fclose(fp);
+        return -1;
+    }
+    fclose(fp);
+    *pid_out = (pid_t)pid;
+    return 0;
+}
+
+void remove_pid_file() {
+    unlink("/tmp/rps.pid");
+}
+
+int rps_server_init(const char* config_path) {
+    struct sockaddr_in server_addr;
+
+    if (parse_config_file(config_path, &g_server_config) < 0) {
+        return -1;
+    }
+
+    g_listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (g_listen_fd < 0) {
+        LOG("socket failed: errno=%d", errno);
+        return -1;
+    }
+
+    memset(&server_addr, 0, sizeof(server_addr));
+    server_addr.sin_family = AF_INET;
+    server_addr.sin_port = htons(g_server_config.listen_port);
+    if (inet_pton(AF_INET, g_server_config.listen_ip, &server_addr.sin_addr) <= 0) {
+        LOG("invalid listen_ip: %s", g_server_config.listen_ip);
+        close(g_listen_fd);
+        g_listen_fd = -1;
+        return -1;
+    }
+
+    int opt = 1;
+    setsockopt(g_listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    if (bind(g_listen_fd, (struct sockaddr*)&server_addr, sizeof(server_addr)) < 0) {
+        LOG("bind failed: errno=%d", errno);
+        close(g_listen_fd);
+        g_listen_fd = -1;
+        return -1;
+    }
+
+    if (listen(g_listen_fd, 1024) < 0) {
+        LOG("listen failed: errno=%d", errno);
+        close(g_listen_fd);
+        g_listen_fd = -1;
+        return -1;
+    }
+
+    init_backend_pool();
+
+    g_thread_pool = thread_pool_create(g_server_config.worker_count);
+    g_task_queue = queue_create();
+    if (!g_thread_pool || !g_task_queue) {
+        LOG("failed to create worker pool or queue");
+        return -1;
+    }
+
+    for (int i = 0; i < g_server_config.worker_count; i++) {
+        thread_pool_add_worker(g_thread_pool, worker_loop, (void*)g_task_queue);
+    }
+
+    LOG("RPS listening on %s:%d", g_server_config.listen_ip, g_server_config.listen_port);
+    return 0;
+}
+
+void rps_server_shutdown() {
+    running = 0;
+
+    if (g_listen_fd >= 0) {
+        close(g_listen_fd);
+        g_listen_fd = -1;
+    }
+
+    if (g_task_queue && g_server_config.worker_count > 0) {
+        for (int i = 0; i < g_server_config.worker_count; i++) {
+            queue_push(g_task_queue, -1);
+        }
+    }
+
+    if (g_thread_pool) {
+        thread_pool_destroy(g_thread_pool);
+        g_thread_pool = NULL;
+    }
+    if (g_task_queue) {
+        queue_destroy(g_task_queue);
+        g_task_queue = NULL;
+    }
+
+    pthread_mutex_lock(&g_backend_pool_mutex);
+    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
+        if (g_backend_pool[i].is_valid) {
+            close(g_backend_pool[i].fd);
+            g_backend_pool[i].fd = -1;
+            g_backend_pool[i].is_valid = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_backend_pool_mutex);
+
+    remove_pid_file();
+    LOG("RPS shutdown complete");
+}
+
+int main(int argc, char** argv) {
+    if (argc >= 2 && strcmp(argv[1], "stop") == 0) {
+        pid_t pid;
+        if (read_pid_file(&pid) < 0) {
+            LOG("No running rps process found");
+            return 1;
+        }
+        if (kill(pid, SIGINT) < 0) {
+            LOG("Failed to stop pid=%d errno=%d", (int)pid, errno);
+            return 1;
+        }
+        LOG("Stop signal sent to pid=%d", (int)pid);
+        return 0;
+    }
+
+    if (argc != 4 || strcmp(argv[1], "start") != 0 || strcmp(argv[2], "-c") != 0) {
+        LOG("Usage: ./rps start -c <config-path>");
+        LOG("   or: ./rps stop");
+        return 1;
+    }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+
+    running = 1;
+    if (rps_server_init(argv[3]) < 0) {
+        return 1;
+    }
+
+    if (create_pid_file() < 0) {
+        LOG("Failed to create pid file");
+        rps_server_shutdown();
+        return 1;
+    }
+
+    while (running) {
+        int client_fd;
+        struct sockaddr_in client_addr;
+        socklen_t client_len = sizeof(client_addr);
+
+        client_fd = accept(g_listen_fd, (struct sockaddr*)&client_addr, &client_len);
+        if (client_fd >= 0) {
+            LOG("Accepted client fd=%d from %s:%d", client_fd, inet_ntoa(client_addr.sin_addr), ntohs(client_addr.sin_port));
+            queue_push(g_task_queue, client_fd);
+        } else {
+            if (errno == EINTR && !running) break;
+            if (errno == EINTR) continue;
+            LOG("accept failed errno=%d", errno);
+        }
+    }
+
+    rps_server_shutdown();
+    return 0;
+}
     int listen_fd;
     struct sockaddr_in server_addr;
 
@@ -616,6 +918,7 @@ int handle_http(int client_fd, char* header_buffer, char* extra_data, int extra_
     request = parse_http_request(header_buffer, header_len);
 
     if (request == NULL) {
+        if (extra_data) free(extra_data);
         send_400(client_fd);
         return 0;
     }
@@ -635,6 +938,7 @@ int handle_http(int client_fd, char* header_buffer, char* extra_data, int extra_
         );
 
         if (request->body == NULL) {
+            if (extra_data) free(extra_data);
             send_400(client_fd);
             free_request(request);
             return 0;
@@ -691,10 +995,13 @@ int handle_http(int client_fd, char* header_buffer, char* extra_data, int extra_
     int backend_keep_alive = forward_response(client_fd, backend_fd);
 
     // 归还或关闭后端连接
-    release_backend_conn(&backend, backend_fd, backend_keep_alive);
+    release_backend_conn(&backend, backend_fd, backend_keep_alive > 0);
     
     free_request(request);
     LOG("HTTP request processing end (backend_keep_alive=%d)", backend_keep_alive);
+    if (backend_keep_alive < 0) {
+        return 0;
+    }
     return keep_alive;
 }
 
@@ -766,7 +1073,7 @@ int forward_response(int client_fd, int backend_fd) {
 
     if (!header_buffer) {
         LOG("Failed to read response header from backend fd=%d", backend_fd);
-        return 0;
+        return -1;
     }
 
     // 2. 解析响应
@@ -774,7 +1081,8 @@ int forward_response(int client_fd, int backend_fd) {
     if (!resp) {
         LOG("Failed to parse response header");
         free(header_buffer);
-        return 0;
+        if (extra_data) free(extra_data);
+        return -1;
     }
 
     // 3. 确定传输模式
@@ -807,7 +1115,7 @@ int forward_response(int client_fd, int backend_fd) {
         free(header_buffer);
         if (extra_data) free(extra_data);
         free(resp);
-        return 0;
+        return -1;
     }
 
     // 5. 转发响应体
@@ -822,7 +1130,7 @@ int forward_response(int client_fd, int backend_fd) {
                 free(header_buffer);
                 free(extra_data);
                 free(resp);
-                return 0;
+                return -1;
             }
         }
         
@@ -840,7 +1148,7 @@ int forward_response(int client_fd, int backend_fd) {
                 free(header_buffer);
                 free(extra_data);
                 free(resp);
-                return 0;
+                return -1;
             }
             total += copy_len;
         }
@@ -871,7 +1179,7 @@ int forward_response(int client_fd, int backend_fd) {
                 free(header_buffer);
                 free(extra_data);
                 free(resp);
-                return 0;
+                return -1;
             }
         }
 
@@ -891,7 +1199,9 @@ int forward_response(int client_fd, int backend_fd) {
     free(header_buffer);
     if (extra_data) free(extra_data);
     free(resp);
-    
+    if (ret < 0) {
+        return -1;
+    }
     return backend_keep_alive;
 }
 
@@ -965,6 +1275,9 @@ char* recv_http_header(int fd, char** extra_data, int* extra_len, int* header_le
 
 int is_keep_alive(http_request_t* req) {
     const char* conn = get_header(req, "Connection");
+    if (conn && strcasestr(conn, "keep-alive")) {
+        return 1;
+    }
     if (conn && strcasecmp(conn, "close") == 0) {
         return 0;
     }
@@ -1403,5 +1716,117 @@ static int find_crlf(char* buf, int start, int end) {
 }
 
 void handle_websocket(int client_fd, char* header_buffer) {
-    send_502(client_fd);
+    int header_len = strlen(header_buffer);
+    http_request_t* request = parse_http_request(header_buffer, header_len);
+    if (!request) {
+        send_400(client_fd);
+        return;
+    }
+
+    backend_t backend = route_match(request->path);
+    int backend_fd = connect_backend(&backend);
+    if (backend_fd < 0) {
+        free_request(request);
+        send_502(client_fd);
+        return;
+    }
+
+    set_socket_timeout(backend_fd, KEEP_ALIVE_TIMEOUT, KEEP_ALIVE_TIMEOUT);
+    modify_headers(request, client_fd, &backend);
+    add_header(request, "Connection", "Upgrade");
+    add_header(request, "Upgrade", "websocket");
+
+    char* req_data = serialize_http_request(request);
+    if (!req_data) {
+        close(backend_fd);
+        free_request(request);
+        send_502(client_fd);
+        return;
+    }
+
+    if (send_all(backend_fd, req_data, strlen(req_data)) < 0) {
+        free(req_data);
+        close(backend_fd);
+        free_request(request);
+        send_502(client_fd);
+        return;
+    }
+    free(req_data);
+    free_request(request);
+
+    char* resp_header = NULL;
+    char* extra_data = NULL;
+    int extra_len = 0;
+    int resp_header_len = 0;
+    resp_header = recv_http_header(backend_fd, &extra_data, &extra_len, &resp_header_len);
+    if (!resp_header) {
+        close(backend_fd);
+        send_502(client_fd);
+        return;
+    }
+
+    http_response_t* ws_resp = parse_http_response(resp_header, resp_header_len);
+    if (!ws_resp || ws_resp->status_code != 101) {
+        if (ws_resp) free(ws_resp);
+        free(resp_header);
+        if (extra_data) free(extra_data);
+        close(backend_fd);
+        send_502(client_fd);
+        return;
+    }
+    free(ws_resp);
+
+    if (send_all(client_fd, resp_header, resp_header_len) < 0) {
+        free(resp_header);
+        if (extra_data) free(extra_data);
+        close(backend_fd);
+        return;
+    }
+    free(resp_header);
+
+    if (extra_data && extra_len > 0) {
+        if (send_all(client_fd, extra_data, extra_len) < 0) {
+            free(extra_data);
+            close(backend_fd);
+            return;
+        }
+    }
+    if (extra_data) free(extra_data);
+
+    tunnel_bidirectional(client_fd, backend_fd);
+    close(backend_fd);
+}
+
+int tunnel_bidirectional(int fd1, int fd2) {
+    char buf[8192];
+
+    while (1) {
+        fd_set readfds;
+        FD_ZERO(&readfds);
+        FD_SET(fd1, &readfds);
+        FD_SET(fd2, &readfds);
+        int maxfd = fd1 > fd2 ? fd1 : fd2;
+
+        int rc = select(maxfd + 1, &readfds, NULL, NULL, NULL);
+        if (rc <= 0) {
+            if (rc < 0 && errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+
+        if (FD_ISSET(fd1, &readfds)) {
+            int n = recv(fd1, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            if (send_all(fd2, buf, n) < 0) break;
+        }
+
+        if (FD_ISSET(fd2, &readfds)) {
+            int n = recv(fd2, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            if (send_all(fd1, buf, n) < 0) break;
+        }
+    }
+
+    return 0;
 }
