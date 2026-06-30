@@ -31,3 +31,10 @@ curl -X POST http://localhost:8000/devices/bike001/status -H "Content-Type: appl
 为什么使用线程池?（先改成一个请求一个连接）
 连接的管理（userAgent <-> RPS , RPS <-> BizServer）
 userAgent和BizServer是N：1的关系
+
+# rps
+* cd rps-server
+* make
+* 可执行文件rps：
+    * ./rps start -c [config-path]
+    * ./rps stop

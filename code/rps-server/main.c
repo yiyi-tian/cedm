@@ -148,8 +148,8 @@ int main(int argc, char** argv) {
     }
 
     if (argc != 4 || strcmp(argv[1], "start") != 0 || strcmp(argv[2], "-c") != 0) {
-        LOG("Usage: ./rps_server start -c <config-path>");
-        LOG("   or: ./rps_server stop");
+        LOG("Usage: ./rps start -c <config-path>");
+        LOG("   or: ./rps stop");
         return 1;
     }
 
