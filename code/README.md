@@ -25,3 +25,9 @@ curl -X PUT http://localhost:8000/devices/bike001 -H 'Content-Type: application/
 curl -X POST http://localhost:8000/devices/bike001/command -H 'Content-Type: application/json' -d '{"command_type": "LOCK","value": "true"}'
 
 curl -X POST http://localhost:8000/devices/bike001/status -H "Content-Type: application/json" -d '{"status":"OFFLINE","reason":"force shutdown"}'
+
+./http
+# 问题
+为什么使用线程池?（先改成一个请求一个连接）
+连接的管理（userAgent <-> RPS , RPS <-> BizServer）
+userAgent和BizServer是N：1的关系
