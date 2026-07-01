@@ -1,0 +1,14 @@
+.git
+.gitignore
+
+*.o
+rps
+
+.vscode
+.idea
+
+build
+bin
+
+logs
+*.log

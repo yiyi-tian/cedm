@@ -1,0 +1,97 @@
+services:
+
+  rps:
+    build:
+      context: ./rps-server
+      dockerfile: Dockerfile
+
+    container_name: rps
+
+    restart: unless-stopped
+
+    depends_on:
+      app:
+        condition: service_started
+
+    ports:
+      - "8001:8001"
+
+    volumes:
+      - ./rps-server/config:/app/config:ro
+
+    networks:
+      - backend
+
+
+  app:
+    build:
+      context: ./device-manager
+      dockerfile: Dockerfile
+
+    container_name: device-manager
+
+    restart: unless-stopped
+
+    expose:
+      - "8000"
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+    environment:
+      DB_HOST: mysql
+      DB_USER: cheese
+      DB_PASSWORD: 12345
+      DB_NAME: device_manager_db
+      REDIS_HOST: redis
+
+    networks:
+      - backend
+
+
+  mysql:
+    image: mysql:8
+
+    container_name: mysql
+
+    restart: always
+
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: device_manager_db
+      MYSQL_USER: cheese
+      MYSQL_PASSWORD: 12345
+
+    ports:
+      - "33060:3306"
+
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+    networks:
+      - backend
+
+
+  redis:
+    image: redis:7
+
+    container_name: redis
+
+    restart: unless-stopped
+
+    ports:
+      - "63790:6379"
+
+    networks:
+      - backend
+
+
+networks:
+  backend:
+    driver: bridge
