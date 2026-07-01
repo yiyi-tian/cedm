@@ -7,7 +7,7 @@ import websockets
 # =========================
 # 配置
 # =========================
-URI = "ws://192.168.88.136:80/ws/connect"
+URI = "ws://localhost:8001/ws/connect"
 DEVICE_ID = "bike001"
 SECRET_KEY = "my_secure_key"
 

@@ -17,7 +17,7 @@ class MySQLStorageBase:
     _pool = None
 
     @classmethod
-    async def init_pool(cls, retries=10, delay=3):
+    async def init_pool(cls, retries=30, delay=3):
         if cls._pool:
             return
         for i in range(retries):

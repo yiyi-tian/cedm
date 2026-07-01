@@ -510,6 +510,9 @@ void modify_headers(http_request_t* req, int client_fd, backend_t* backend) {
     char client_ip[64];
     get_client_ip(client_fd, client_ip);
 
+    /* -------------------------
+     * X-Forwarded-For
+     * ------------------------- */
     const char* old_xff = get_header(req, "X-Forwarded-For");
     char xff[256];
     if (old_xff) {
@@ -520,6 +523,25 @@ void modify_headers(http_request_t* req, int client_fd, backend_t* backend) {
     remove_header(req, "X-Forwarded-For");
     add_header(req, "X-Forwarded-For", xff);
 
+    /* -------------------------
+     * X-Real-IP
+     * ------------------------- */
+    remove_header(req, "X-Real-IP");
+    add_header(req, "X-Real-IP", client_ip);
+
+    /* -------------------------
+     * 保存原始 Host
+     * ------------------------- */
+    const char* original_host = get_header(req, "Host");
+
+    if (original_host) {
+        remove_header(req, "X-Forwarded-Host");
+        add_header(req, "X-Forwarded-Host", original_host);
+    }
+
+    /* -------------------------
+     * Host（转发到后端）
+     * ------------------------- */
     char host[128];
     snprintf(host, sizeof(host), "%s:%d", backend->ip, backend->port);
     remove_header(req, "Host");
@@ -528,6 +550,9 @@ void modify_headers(http_request_t* req, int client_fd, backend_t* backend) {
     remove_header(req, "X-Forwarded-Proto");
     add_header(req, "X-Forwarded-Proto", "http");
 
+    /* -------------------------
+     * Connection
+     * ------------------------- */
     int client_keep_alive = is_keep_alive(req);
     remove_header(req, "Connection");
     remove_header(req, "Proxy-Connection");
@@ -542,11 +567,25 @@ void modify_headers(http_request_t* req, int client_fd, backend_t* backend) {
         }
     }
 
+    /* -------------------------
+     * Hop-by-Hop Headers
+     * ------------------------- */
     remove_header(req, "Keep-Alive");
     remove_header(req, "TE");
     remove_header(req, "Trailer");
     remove_header(req, "Transfer-Encoding");
     remove_header(req, "Upgrade");
+
+    /* -------------------------
+     * 日志
+     * ------------------------- */
+    LOG("Forward request:");
+    LOG("  Host               : %s", host);
+    LOG("  X-Real-IP          : %s", client_ip);
+    LOG("  X-Forwarded-For    : %s", xff);
+    LOG("  X-Forwarded-Proto  : http");
+    if (original_host)
+        LOG("  X-Forwarded-Host   : %s", original_host);
 }
 
 int forward_response(int client_fd, int backend_fd) {

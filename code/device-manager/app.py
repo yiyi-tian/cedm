@@ -4,7 +4,7 @@ import sys
 from sanic import Sanic
 from sanic.response import json
 
-from routes.device_routes import device_bp, group_bp
+from routes.device_routes import device_bp, group_bp, test_bp
 from services.offline_checker import offline_checker
 from services.websocket_service import configure_websocket
 from storage.mysql_storage_base import MySQLStorageBase
@@ -17,6 +17,7 @@ app = Sanic("DeviceManager")
 # =========================
 app.blueprint(device_bp)
 app.blueprint(group_bp)
+app.blueprint(test_bp)  # 注册测试蓝图
 
 # =========================
 # 2. 基础健康检查接口

@@ -7,6 +7,8 @@ from storage.redis_client import RedisClient
 device_bp = Blueprint("device", url_prefix="/devices")
 group_bp = Blueprint("group", url_prefix="/groups")
 
+# bp for test
+test_bp = Blueprint("test", url_prefix="/test")
 
 # =========================
 # Device APIs
@@ -201,4 +203,21 @@ async def get_group_devices(request, group_id):
     return json({
         "group_id": group_id,
         "devices": list(device_ids)
+    })
+
+# =======================
+# 测试反向代理服务
+# =======================
+@test_bp.get("/proxy")
+async def test_proxy(request):
+    # 测试反向代理服务是否正常工作
+    return json({
+        "client_ip": request.ip,
+        "user_agent": request.headers.get("User-Agent"),
+        "accept": request.headers.get("Accept"),
+        "x_forwarded_for": request.headers.get("X-Forwarded-For"),
+        "x_real_ip": request.headers.get("X-Real-IP"),
+        "x_forwarded_host": request.headers.get("X-Forwarded-Host"),
+        "host": request.headers.get("Host"),
+        "x_forwarded_proto": request.headers.get("X-Forwarded-Proto"),
     })
