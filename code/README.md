@@ -23,6 +23,20 @@ userAgent和BizServer是N：1的关系
 * cd cedm/code
 * docker compose up --build 
 * docker compose up -d (后台运行)
+* docker-compose.yml中使用了代理服务 \
+``
+args: 
+HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+``
+\
+请创建.env，并将配置写入，示例 \
+``
+BUILD_HTTP_PROXY=http://192.168.88.1:7890
+BUILD_HTTPS_PROXY=http://192.168.88.1:7890
+``
+
+
 ### 四个容器
 * mysql
 * redis
