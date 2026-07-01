@@ -5,3 +5,4 @@ __pycache__/
 rps.c
 *.o
 rps
+.env

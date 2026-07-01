@@ -4,30 +4,9 @@
 
 云边端协同的设备管理
 
-异步数据库 + Redis缓存
+异步数据库 + Redis缓存 + 反向代理服务
 
-cd cedm/code/device-manaager 
-
-docker compose up --build 一键容器化部署
-
-curl -X POST http://localhost:8000/devices -H 'Content-Type: application/json' -d '{"device_id": "bike001", "device_type": "BIKE","secret_key": "my_secure_key","group_id": "28a18ae6"}'
-
-curl -X POST http://localhost:8000/groups -H 'Content-Type: application/json' -d '{"group_name": "group001"}'
-
-curl -X GET http://localhost:8000/devices
-
-curl -X GET http://localhost:8000/groups
-
-curl -X DELETE http://localhost:8000/devices/bike001
-
-curl -X PUT http://localhost:8000/devices/bike001 -H 'Content-Type: application/json' -d '{"device_type": "BIKE","group_id": "02de8d82","secret_key": "my_secure_key"}'
-
-curl -X POST http://localhost:8000/devices/bike001/command -H 'Content-Type: application/json' -d '{"command_type": "LOCK","value": "true"}'
-
-curl -X POST http://localhost:8000/devices/bike001/status -H "Content-Type: application/json" -d '{"status":"OFFLINE","reason":"force shutdown"}'
-
-./http
-# 问题
+## 问题
 为什么使用线程池?（先改成一个请求一个连接）
 连接的管理（userAgent <-> RPS , RPS <-> BizServer）
 userAgent和BizServer是N：1的关系
@@ -39,3 +18,54 @@ userAgent和BizServer是N：1的关系
     * ./rps start -c [config-path]
     * ./rps stop
 * config-path: /config/rps.conf
+
+## 部署
+* cd cedm/code
+* docker compose up --build 
+* docker compose up -d (后台运行)
+### 四个容器
+* mysql
+* redis
+* device-manager
+* rps
+
+## 测试
+* 创建分组 \
+``
+curl -X POST http://localhost:8001/groups -H 'Content-Type: application/json' -d '{"group_name": "group001"}'
+``
+
+* 创建设备 \
+``
+curl -X POST http://localhost:8001/devices -H 'Content-Type: application/json' -d '{"device_id": "bike001", "device_type": "BIKE","secret_key": "my_secure_key","group_id": "{}"}'
+``
+
+* 列出分组 \
+``
+curl -X GET http://localhost:8001/groups
+``
+
+* 列出设备 \
+``
+curl -X GET http://localhost:8001/devices
+``
+
+* 删除设备 \
+``
+curl -X DELETE http://localhost:8001/devices/bike001
+``
+
+* 修改设备分组 \
+``
+curl -X PUT http://localhost:8001/devices/bike001 -H 'Content-Type: application/json' -d '{"device_type": "BIKE","group_id": "{}","secret_key": "my_secure_key"}'
+``
+
+* 下发指令 \
+``
+curl -X POST http://localhost:8001/devices/bike001/command -H 'Content-Type: application/json' -d '{"command_type": "LOCK","value": "true"}'
+``
+
+* 修改设备状态 \
+``
+curl -X POST http://localhost:8001/devices/bike001/status -H "Content-Type: application/json" -d '{"status":"OFFLINE","reason":"force shutdown"}'
+``

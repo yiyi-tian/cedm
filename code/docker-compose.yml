@@ -27,6 +27,9 @@ services:
     build:
       context: ./device-manager
       dockerfile: Dockerfile
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
 
     container_name: device-manager
 

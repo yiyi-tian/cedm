@@ -1,7 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
+
 #include "backend_pool.h"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netdb.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -72,24 +76,36 @@ int connect_backend(backend_t* backend) {
         return -1;
     }
 
-    struct sockaddr_in backend_addr;
-    memset(&backend_addr, 0, sizeof(backend_addr));
-    backend_addr.sin_family = AF_INET;
-    backend_addr.sin_port = htons(backend->port);
+    struct addrinfo hints;
+    struct addrinfo* res = NULL;
 
-    if (inet_pton(AF_INET, backend->ip, &backend_addr.sin_addr) <= 0) {
-        perror("invalid backend ip");
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+
+    char port_str[16];
+    snprintf(port_str, sizeof(port_str), "%d", backend->port);
+
+    int ret = getaddrinfo(backend->ip, port_str, &hints, &res);
+    if (ret != 0 || !res) {
+        LOG("DNS resolve failed: %s:%d (%s)",
+            backend->ip, backend->port, gai_strerror(ret));
         close(sockfd);
         return -1;
     }
 
-    if (connect(sockfd, (struct sockaddr*)&backend_addr, sizeof(backend_addr)) < 0) {
+    struct sockaddr_in* addr = (struct sockaddr_in*)res->ai_addr;
+
+    if (connect(sockfd, (struct sockaddr*)addr, sizeof(*addr)) < 0) {
         perror("connect backend failed");
+        freeaddrinfo(res);
         close(sockfd);
         return -1;
     }
 
-    LOG("Backend connected %s:%d fd=%d", backend->ip, backend->port, sockfd);
+    LOG("Backend connected %s:%d fd=%d",backend->ip, backend->port, sockfd);
+    
+    freeaddrinfo(res);
     return sockfd;
 }
 
