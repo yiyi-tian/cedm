@@ -18,7 +18,8 @@ services:
 
     volumes:
       - ./rps-server/config:/app/config:ro
-
+      - ./rps-server/logs:/app/logs
+      
     networks:
       - backend
 

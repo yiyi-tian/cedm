@@ -17,6 +17,7 @@
 
 #include "backend_pool.h"
 #include "config.h"
+#include "logger.h"
 
 static int contains_double_crlf(char* buffer, int len) {
     for (int i = 0; i <= len - 4; i++) {
@@ -60,14 +61,14 @@ static int read_chunked_body(int backend_fd, int client_fd) {
 
     while (1) {
         if (read_line_from_socket(backend_fd, line, sizeof(line)) < 0) {
-            LOG("Failed to read chunk size");
+            LOG_INFO("HTTP", "Failed to read chunk size");
             return -1;
         }
 
         char* endptr;
         int chunk_size = (int)strtol(line, &endptr, 16);
         if (endptr == line) {
-            LOG("Invalid chunk size: %s", line);
+            LOG_INFO("HTTP", "Invalid chunk size: %s", line);
             return -1;
         }
 
@@ -102,7 +103,7 @@ static int read_chunked_body(int backend_fd, int client_fd) {
             }
             int n = recv(backend_fd, buf, (size_t)to_read, 0);
             if (n <= 0) {
-                LOG("Failed to read chunk data");
+                LOG_INFO("HTTP", "Failed to read chunk data");
                 return -1;
             }
             if (send_all(client_fd, buf, (size_t)n) < 0) {
@@ -114,7 +115,7 @@ static int read_chunked_body(int backend_fd, int client_fd) {
         total_data += chunk_size;
     }
 
-    LOG("Chunked body forwarded: %d bytes of data", total_data);
+    LOG_INFO("HTTP", "Chunked body forwarded: %d bytes of data", total_data);
     return 0;
 }
 
@@ -149,20 +150,20 @@ char* recv_http_header(int fd, char** extra_data, int* extra_len, int* header_le
         }
 
         int n = recv(fd, buffer + total, (size_t)(buf_size - total), 0);
-        LOG("recv fd=%d bytes=%d", fd, n);
+        LOG_INFO("HTTP", "recv fd=%d bytes=%d", fd, n);
 
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                LOG("recv timeout fd=%d", fd);
+                LOG_INFO("HTTP", "recv timeout fd=%d", fd);
             } else {
-                LOG("recv error fd=%d errno=%d", fd, errno);
+                LOG_INFO("HTTP", "recv error fd=%d errno=%d", fd, errno);
             }
             free(buffer);
             return NULL;
         }
 
         if (n == 0) {
-            LOG("client closed fd=%d", fd);
+            LOG_INFO("HTTP", "client closed fd=%d", fd);
             free(buffer);
             return NULL;
         }
@@ -239,12 +240,12 @@ protocol_t detect_protocol(char* buffer, int len) {
 
     if (strcasestr(temp, "Upgrade: websocket") && strcasestr(temp, "Connection: Upgrade")) {
         free(temp);
-        LOG("Protocol detected: WebSocket");
+        LOG_INFO("PROTO", "Protocol detected: WebSocket");
         return PROTO_WEBSOCKET;
     }
 
     free(temp);
-    LOG("Protocol detected: HTTP");
+    LOG_INFO("PROTO", "Protocol detected: HTTP");
     return PROTO_HTTP;
 }
 
@@ -276,7 +277,7 @@ http_request_t* parse_http_request(char* buffer, int header_len) {
         return NULL;
     }
 
-    LOG("%s %s %s", req->method, req->path, req->version);
+    LOG_INFO("HTTP", "%s %s %s", req->method, req->path, req->version);
 
     pos = line_end + 2;
 
@@ -344,7 +345,7 @@ ssize_t send_all(int sockfd, const void* buf, size_t len) {
             if (n == -1 && (errno == EINTR || errno == EAGAIN)) {
                 continue;
             }
-            LOG("send failed fd=%d errno=%d", sockfd, errno);
+            LOG_INFO("HTTP", "send failed fd=%d errno=%d", sockfd, errno);
             return -1;
         }
         total += (size_t)n;
@@ -376,7 +377,7 @@ http_response_t* parse_http_response(char* buffer, int header_len) {
     line[line_len] = '\0';
 
     sscanf(line, "%15s %d %63[^\r\n]", resp->version, &resp->status_code, resp->status_text);
-    LOG("%s %d %s", resp->version, resp->status_code, resp->status_text);
+    LOG_INFO("HTTP", "%s %d %s", resp->version, resp->status_code, resp->status_text);
 
     pos = line_end + 2;
 
@@ -410,8 +411,14 @@ void add_header(http_request_t* req, const char* key, const char* value) {
     if (!req || req->header_count >= MAX_HEADERS) {
         return;
     }
-    strncpy(req->headers[req->header_count].key, key, sizeof(req->headers[req->header_count].key) - 1);
-    strncpy(req->headers[req->header_count].value, value, sizeof(req->headers[req->header_count].value) - 1);
+    strncpy(req->headers[req->header_count].key, key, 
+            sizeof(req->headers[req->header_count].key) - 1);
+    req->headers[req->header_count].key[sizeof(req->headers[req->header_count].key) - 1] = '\0';
+    
+    strncpy(req->headers[req->header_count].value, value, 
+            sizeof(req->headers[req->header_count].value) - 1);
+    req->headers[req->header_count].value[sizeof(req->headers[req->header_count].value) - 1] = '\0';
+    
     req->header_count++;
 }
 
@@ -510,9 +517,7 @@ void modify_headers(http_request_t* req, int client_fd, backend_t* backend) {
     char client_ip[64];
     get_client_ip(client_fd, client_ip);
 
-    /* -------------------------
-     * X-Forwarded-For
-     * ------------------------- */
+    /* X-Forwarded-For */
     const char* old_xff = get_header(req, "X-Forwarded-For");
     char xff[256];
     if (old_xff) {
@@ -523,69 +528,59 @@ void modify_headers(http_request_t* req, int client_fd, backend_t* backend) {
     remove_header(req, "X-Forwarded-For");
     add_header(req, "X-Forwarded-For", xff);
 
-    /* -------------------------
-     * X-Real-IP
-     * ------------------------- */
+    /* X-Real-IP */
     remove_header(req, "X-Real-IP");
     add_header(req, "X-Real-IP", client_ip);
 
-    /* -------------------------
-     * 保存原始 Host
-     * ------------------------- */
+    /* X-Forwarded-Host */
     const char* original_host = get_header(req, "Host");
-
     if (original_host) {
         remove_header(req, "X-Forwarded-Host");
         add_header(req, "X-Forwarded-Host", original_host);
     }
 
-    /* -------------------------
-     * Host（转发到后端）
-     * ------------------------- */
+    /* Host */
     char host[128];
     snprintf(host, sizeof(host), "%s:%d", backend->ip, backend->port);
     remove_header(req, "Host");
     add_header(req, "Host", host);
 
+    /* X-Forwarded-Proto */
     remove_header(req, "X-Forwarded-Proto");
     add_header(req, "X-Forwarded-Proto", "http");
 
-    /* -------------------------
-     * Connection
-     * ------------------------- */
+    /* Connection */
     int client_keep_alive = is_keep_alive(req);
     remove_header(req, "Connection");
     remove_header(req, "Proxy-Connection");
 
-    if (strcmp(req->version, "HTTP/1.0") == 0) {
-        if (client_keep_alive) {
-            add_header(req, "Connection", "Keep-Alive");
-        }
-    } else if (strcmp(req->version, "HTTP/1.1") == 0) {
-        if (!client_keep_alive) {
-            add_header(req, "Connection", "close");
+    if (req->version[0] != '\0') {
+        if (strcmp(req->version, "HTTP/1.0") == 0) {
+            if (client_keep_alive) {
+                add_header(req, "Connection", "Keep-Alive");
+            }
+        } else if (strcmp(req->version, "HTTP/1.1") == 0) {
+            if (!client_keep_alive) {
+                add_header(req, "Connection", "close");
+            }
         }
     }
 
-    /* -------------------------
-     * Hop-by-Hop Headers
-     * ------------------------- */
+    /* Hop-by-Hop Headers */
     remove_header(req, "Keep-Alive");
     remove_header(req, "TE");
     remove_header(req, "Trailer");
     remove_header(req, "Transfer-Encoding");
     remove_header(req, "Upgrade");
 
-    /* -------------------------
-     * 日志
-     * ------------------------- */
-    LOG("Forward request:");
-    LOG("  Host               : %s", host);
-    LOG("  X-Real-IP          : %s", client_ip);
-    LOG("  X-Forwarded-For    : %s", xff);
-    LOG("  X-Forwarded-Proto  : http");
+    /* Log modified headers */
+    LOG_INFO("PROXY", "Forward request:");
+    LOG_INFO("PROXY", "  Host               : %s", host);
+    LOG_INFO("PROXY", "  X-Real-IP          : %s", client_ip);
+    LOG_INFO("PROXY", "  X-Forwarded-For    : %s", xff);
+    LOG_INFO("PROXY", "  X-Forwarded-Proto  : http");
     if (original_host)
-        LOG("  X-Forwarded-Host   : %s", original_host);
+        LOG_INFO("PROXY", "  X-Forwarded-Host   : %s", original_host);
 }
 
 int forward_response(int client_fd, int backend_fd) {
@@ -596,13 +591,13 @@ int forward_response(int client_fd, int backend_fd) {
 
     header_buffer = recv_http_header(backend_fd, &extra_data, &extra_len, &header_len);
     if (!header_buffer) {
-        LOG("Failed to read response header from backend fd=%d", backend_fd);
+        LOG_INFO("HTTP", "Failed to read response header from backend fd=%d", backend_fd);
         return -1;
     }
 
     http_response_t* resp = parse_http_response(header_buffer, header_len);
     if (!resp) {
-        LOG("Failed to parse response header");
+        LOG_INFO("HTTP", "Failed to parse response header");
         free(header_buffer);
         free(extra_data);
         return -1;
@@ -625,7 +620,8 @@ int forward_response(int client_fd, int backend_fd) {
         }
     }
 
-    LOG("Response: status=%d chunked=%d cl=%d close=%d keep_alive=%d", resp->status_code, is_chunked, content_length, connection_close, backend_keep_alive);
+    LOG_INFO("HTTP", "Response: status=%d chunked=%d cl=%d close=%d keep_alive=%d",
+             resp->status_code, is_chunked, content_length, connection_close, backend_keep_alive);
 
     if (send_all(client_fd, header_buffer, (size_t)header_len) < 0) {
         free(header_buffer);
@@ -662,7 +658,7 @@ int forward_response(int client_fd, int backend_fd) {
             int recv_size = remain > (int)sizeof(buf) ? (int)sizeof(buf) : remain;
             int n = recv(backend_fd, buf, (size_t)recv_size, 0);
             if (n <= 0) {
-                LOG("Failed to read body, total=%d/%d", total, content_length);
+                LOG_INFO("HTTP", "Failed to read body, total=%d/%d", total, content_length);
                 break;
             }
             if (send_all(client_fd, buf, (size_t)n) < 0) {
@@ -701,7 +697,7 @@ int forward_response(int client_fd, int backend_fd) {
 }
 
 int handle_http(int client_fd, char* header_buffer, char* extra_data, int extra_len, int header_len) {
-    LOG("HTTP request processing start");
+    LOG_INFO("HTTP", "HTTP request processing start");
     http_request_t* request = parse_http_request(header_buffer, header_len);
     if (!request) {
         free(extra_data);
@@ -727,7 +723,7 @@ int handle_http(int client_fd, char* header_buffer, char* extra_data, int extra_
     backend_t backend = route_match(request->path);
     int backend_fd = get_backend_conn(&backend);
     if (backend_fd < 0) {
-        LOG("Failed to get backend connection for %s:%d", backend.ip, backend.port);
+        LOG_INFO("HTTP", "Failed to get backend connection for %s:%d", backend.ip, backend.port);
         send_502(client_fd);
         free_request(request);
         return 0;
@@ -767,7 +763,7 @@ int handle_http(int client_fd, char* header_buffer, char* extra_data, int extra_
     release_backend_conn(&backend, backend_fd, backend_keep_alive > 0);
     free_request(request);
 
-    LOG("HTTP request processing end (backend_keep_alive=%d)", backend_keep_alive);
+    LOG_INFO("HTTP", "HTTP request processing end (backend_keep_alive=%d)", backend_keep_alive);
     if (backend_keep_alive < 0) {
         return 0;
     }
@@ -781,6 +777,8 @@ void handle_websocket(int client_fd, char* header_buffer) {
         send_400(client_fd);
         return;
     }
+
+    LOG_INFO("WS", "WebSocket request: %s %s", request->method, request->path);
 
     backend_t backend = route_match(request->path);
     int backend_fd = connect_backend(&backend);
@@ -826,6 +824,7 @@ void handle_websocket(int client_fd, char* header_buffer) {
 
     http_response_t* ws_resp = parse_http_response(resp_header, resp_header_len);
     if (!ws_resp || ws_resp->status_code != 101) {
+        LOG_INFO("WS", "WebSocket upgrade failed: status=%d", ws_resp ? ws_resp->status_code : 0);
         free(ws_resp);
         free(resp_header);
         free(extra_data);
@@ -833,6 +832,7 @@ void handle_websocket(int client_fd, char* header_buffer) {
         send_502(client_fd);
         return;
     }
+    LOG_INFO("WS", "WebSocket upgrade successful (101 Switching Protocols)");
     free(ws_resp);
 
     if (send_all(client_fd, resp_header, (size_t)resp_header_len) < 0) {
@@ -852,12 +852,16 @@ void handle_websocket(int client_fd, char* header_buffer) {
     }
     free(extra_data);
 
+    LOG_INFO("WS", "WebSocket tunnel established: client_fd=%d <-> backend_fd=%d", client_fd, backend_fd);
     tunnel_bidirectional(client_fd, backend_fd);
+    LOG_INFO("WS", "WebSocket tunnel closed");
     close(backend_fd);
 }
 
 int tunnel_bidirectional(int fd1, int fd2) {
     char buf[8192];
+    long total_client_to_backend = 0;
+    long total_backend_to_client = 0;
 
     while (1) {
         fd_set readfds;
@@ -882,6 +886,7 @@ int tunnel_bidirectional(int fd1, int fd2) {
             if (send_all(fd2, buf, (size_t)n) < 0) {
                 break;
             }
+            total_client_to_backend += n;
         }
 
         if (FD_ISSET(fd2, &readfds)) {
@@ -892,9 +897,12 @@ int tunnel_bidirectional(int fd1, int fd2) {
             if (send_all(fd1, buf, (size_t)n) < 0) {
                 break;
             }
+            total_backend_to_client += n;
         }
     }
 
+    LOG_INFO("WS", "Tunnel stats: client->backend %ld bytes, backend->client %ld bytes",
+             total_client_to_backend, total_backend_to_client);
     return 0;
 }
 
@@ -911,13 +919,13 @@ void handle_client(int client_fd) {
         header_buffer = recv_http_header(client_fd, &extra_data, &extra_len, &header_len);
         if (!header_buffer) {
             if (request_count > 0) {
-                LOG("Keep-alive connection ended after %d requests fd=%d", request_count, client_fd);
+                LOG_INFO("HTTP", "Keep-alive connection ended after %d requests fd=%d", request_count, client_fd);
             }
             break;
         }
 
         request_count++;
-        LOG("Processing request #%d on fd=%d", request_count, client_fd);
+        LOG_INFO("HTTP", "Processing request #%d on fd=%d", request_count, client_fd);
 
         protocol_t proto = detect_protocol(header_buffer, header_len);
         if (proto == PROTO_WEBSOCKET) {
@@ -930,11 +938,11 @@ void handle_client(int client_fd) {
             int keep_alive = handle_http(client_fd, header_buffer, extra_data, extra_len, header_len);
             free(header_buffer);
             if (!keep_alive) {
-                LOG("Client requested connection close fd=%d", client_fd);
+                LOG_INFO("HTTP", "Client requested connection close fd=%d", client_fd);
                 break;
             }
             if (request_count >= MAX_KEEP_ALIVE_REQUESTS) {
-                LOG("Max keep-alive requests reached fd=%d", client_fd);
+                LOG_INFO("HTTP", "Max keep-alive requests reached fd=%d", client_fd);
                 break;
             }
             set_socket_timeout(client_fd, KEEP_ALIVE_TIMEOUT, 5);
@@ -948,5 +956,5 @@ void handle_client(int client_fd) {
     }
 
     close(client_fd);
-    LOG("Closed client fd=%d after %d requests", client_fd, request_count);
+    LOG_INFO("HTTP", "Closed client fd=%d after %d requests", client_fd, request_count);
 }

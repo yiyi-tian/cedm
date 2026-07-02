@@ -16,6 +16,7 @@
 #include "config.h"
 #include "protocol.h"
 #include "thread_pool.h"
+#include "logger.h"
 
 volatile int running = 1;
 
@@ -26,11 +27,15 @@ static rps_server_config_t g_server_config;
 
 static void signal_handler(int sig) {
     (void)sig;
+    LOG_INFO("RPS", "Received signal %d, shutting down...", sig);
     running = 0;
 }
 
 static void* worker_loop(void* arg) {
     queue_t* task_queue = (queue_t*)arg;
+
+    pthread_t tid = pthread_self();
+    LOG_INFO("WORKER", "Thread %lu started", (unsigned long)tid);
 
     while (1) {
         int client_fd = queue_pop(task_queue);
@@ -38,24 +43,28 @@ static void* worker_loop(void* arg) {
             break;
         }
         if (client_fd > 0) {
-            LOG("Worker handling fd=%d", client_fd);
+            LOG_INFO("WORKER", "Thread %lu handling fd=%d", (unsigned long)tid, client_fd);
             handle_client(client_fd);
         }
     }
 
+    LOG_INFO("WORKER", "Thread %lu exiting", (unsigned long)tid);
     return NULL;
 }
 
 static int rps_server_init(const char* config_path) {
     struct sockaddr_in server_addr;
 
+    log_init(); 
+
     if (parse_config_file(config_path, &g_server_config) < 0) {
+        LOG_ERROR("CONFIG", "Failed to parse config file: %s", config_path);
         return -1;
     }
 
     g_listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if (g_listen_fd < 0) {
-        LOG("socket failed: errno=%d", errno);
+        LOG_ERROR("NET", "socket failed: errno=%d", errno);
         return -1;
     }
 
@@ -63,7 +72,7 @@ static int rps_server_init(const char* config_path) {
     server_addr.sin_family = AF_INET;
     server_addr.sin_port = htons(g_server_config.listen_port);
     if (inet_pton(AF_INET, g_server_config.listen_ip, &server_addr.sin_addr) <= 0) {
-        LOG("invalid listen_ip: %s", g_server_config.listen_ip);
+        LOG_ERROR("CONFIG", "invalid listen_ip: %s", g_server_config.listen_ip);
         close(g_listen_fd);
         g_listen_fd = -1;
         return -1;
@@ -73,14 +82,14 @@ static int rps_server_init(const char* config_path) {
     setsockopt(g_listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
 
     if (bind(g_listen_fd, (struct sockaddr*)&server_addr, sizeof(server_addr)) < 0) {
-        LOG("bind failed: errno=%d", errno);
+        LOG_ERROR("NET", "bind failed: errno=%d", errno);
         close(g_listen_fd);
         g_listen_fd = -1;
         return -1;
     }
 
     if (listen(g_listen_fd, 1024) < 0) {
-        LOG("listen failed: errno=%d", errno);
+        LOG_ERROR("NET", "listen failed: errno=%d", errno);
         close(g_listen_fd);
         g_listen_fd = -1;
         return -1;
@@ -91,15 +100,18 @@ static int rps_server_init(const char* config_path) {
     g_thread_pool = thread_pool_create(g_server_config.worker_count);
     g_task_queue = queue_create();
     if (!g_thread_pool || !g_task_queue) {
-        LOG("failed to create worker pool or queue");
+        LOG_ERROR("RPS", "failed to create worker pool or queue");
         return -1;
     }
+
+    LOG_INFO("RPS", "Thread pool initialized: %d workers", g_server_config.worker_count);
 
     for (int i = 0; i < g_server_config.worker_count; i++) {
         thread_pool_add_worker(g_thread_pool, worker_loop, (void*)g_task_queue);
     }
 
-    LOG("RPS listening on %s:%d", g_server_config.listen_ip, g_server_config.listen_port);
+    LOG_INFO("RPS", "Server listening on %s:%d", 
+             g_server_config.listen_ip, g_server_config.listen_port);
     return 0;
 }
 
@@ -129,27 +141,29 @@ static void rps_server_shutdown(void) {
 
     shutdown_backend_pool();
     remove_pid_file();
-    LOG("RPS shutdown complete");
+
+    LOG_INFO("RPS", "Server shutdown complete");
+    log_close();
 }
 
 int main(int argc, char** argv) {
     if (argc >= 2 && strcmp(argv[1], "stop") == 0) {
         pid_t pid;
         if (read_pid_file(&pid) < 0) {
-            LOG("No running rps process found");
+            LOG_INFO("RPS", "No running rps process found");
             return 1;
         }
         if (kill(pid, SIGINT) < 0) {
-            LOG("Failed to stop pid=%d errno=%d", (int)pid, errno);
+            LOG_INFO("RPS", "Failed to stop pid=%d errno=%d", (int)pid, errno);
             return 1;
         }
-        LOG("Stop signal sent to pid=%d", (int)pid);
+        LOG_INFO("RPS", "Stop signal sent to pid=%d", (int)pid);
         return 0;
     }
 
     if (argc != 4 || strcmp(argv[1], "start") != 0 || strcmp(argv[2], "-c") != 0) {
-        LOG("Usage: ./rps start -c <config-path>");
-        LOG("   or: ./rps stop");
+        fprintf(stderr, "Usage: ./rps start -c <config-path>\n");
+        fprintf(stderr, "   or: ./rps stop\n");
         return 1;
     }
 
@@ -166,7 +180,7 @@ int main(int argc, char** argv) {
     }
 
     if (create_pid_file() < 0) {
-        LOG("Failed to create pid file");
+        LOG_ERROR("RPS", "Failed to create pid file");
         rps_server_shutdown();
         return 1;
     }
@@ -178,7 +192,8 @@ int main(int argc, char** argv) {
 
         client_fd = accept(g_listen_fd, (struct sockaddr*)&client_addr, &client_len);
         if (client_fd >= 0) {
-            LOG("Accepted client fd=%d from %s:%d", client_fd, inet_ntoa(client_addr.sin_addr), ntohs(client_addr.sin_port));
+            LOG_INFO("ACCEPT", "fd=%d from %s:%d", 
+                     client_fd, inet_ntoa(client_addr.sin_addr), ntohs(client_addr.sin_port));
             queue_push(g_task_queue, client_fd);
         } else {
             if (errno == EINTR && !running) {
@@ -187,7 +202,7 @@ int main(int argc, char** argv) {
             if (errno == EINTR) {
                 continue;
             }
-            LOG("accept failed errno=%d", errno);
+            LOG_ERROR("NET", "accept failed errno=%d", errno);
         }
     }
 

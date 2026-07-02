@@ -61,6 +61,8 @@ typedef struct {
     int in_use;
     int is_valid;
     int request_count;
+    time_t created_at;
+    time_t reused_at;
 } backend_conn_t;
 
 extern volatile int running;

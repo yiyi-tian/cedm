@@ -1,0 +1,325 @@
+[2026-07-01 19:09:00] [INFO] [RPS] === RPS Server Started ===
+[2026-07-01 19:09:00] [INFO] [RPS] Log file: ./logs/access.log
+[2026-07-01 19:09:00] [INFO] [CONFIG] Loading config from: /app/config/rps.conf
+[2026-07-01 19:09:00] [INFO] [CONFIG]   listen_ip = 0.0.0.0
+[2026-07-01 19:09:00] [INFO] [CONFIG]   listen_port = 8001
+[2026-07-01 19:09:00] [INFO] [CONFIG]   worker_count = 20
+[2026-07-01 19:09:00] [INFO] [CONFIG]   route[0] = '/' -> device-manager:8000
+[2026-07-01 19:09:00] [INFO] [CONFIG] Config loaded successfully: 1 routes, listen 0.0.0.0:8001, workers=20
+[2026-07-01 19:09:00] [INFO] [POOL] [Pool] Backend pool initialized: size=50 idle_timeout=60s
+[2026-07-01 19:09:00] [INFO] [POOL] [Cleanup Thread] Started, checking every 30s
+[2026-07-01 19:09:00] [INFO] [POOL] [Pool Status] total=0 active=0 idle=0 | created=0 reused=0 closed=0
+[2026-07-01 19:09:00] [INFO] [THREAD] Thread pool created: capacity=20 workers
+[2026-07-01 19:09:00] [INFO] [THREAD] Task queue created
+[2026-07-01 19:09:00] [INFO] [RPS] Thread pool initialized: 20 workers
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 0 started (total=1/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011185956544 started
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011194349248 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 1 started (total=2/20)
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 2 started (total=3/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011177563840 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 3 started (total=4/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011169171136 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 4 started (total=5/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011160778432 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 5 started (total=6/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011152385728 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 6 started (total=7/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011143993024 started
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011135600320 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 7 started (total=8/20)
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 8 started (total=9/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011118814912 started
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011127207616 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 9 started (total=10/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011110422208 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 10 started (total=11/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011102029504 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 11 started (total=12/20)
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 12 started (total=13/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011093636800 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 13 started (total=14/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011085244096 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 14 started (total=15/20)
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 15 started (total=16/20)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011076851392 started
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011068458688 started
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011060065984 started
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 16 started (total=17/20)
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 17 started (total=18/20)
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 18 started (total=19/20)
+[2026-07-01 19:09:00] [INFO] [THREAD] Worker thread 19 started (total=20/20)
+[2026-07-01 19:09:00] [INFO] [RPS] Server listening on 0.0.0.0:8001
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011051673280 started
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011043280576 started
+[2026-07-01 19:09:00] [INFO] [RPS] PID file created: /tmp/rps.pid (pid=1)
+[2026-07-01 19:09:00] [INFO] [WORKER] Thread 125011034887872 started
+[2026-07-01 19:11:23] [INFO] [ACCEPT] fd=5 from 172.20.0.1:35306
+[2026-07-01 19:11:23] [INFO] [THREAD] Task enqueued: fd=5
+[2026-07-01 19:11:23] [INFO] [THREAD] Task dequeued: fd=5
+[2026-07-01 19:11:23] [INFO] [WORKER] Thread 125011185956544 handling fd=5
+[2026-07-01 19:11:23] [INFO] [HTTP] recv fd=5 bytes=87
+[2026-07-01 19:11:23] [INFO] [HTTP] Processing request #1 on fd=5
+[2026-07-01 19:11:23] [INFO] [PROTO] Protocol detected: HTTP
+[2026-07-01 19:11:23] [INFO] [HTTP] HTTP request processing start
+[2026-07-01 19:11:23] [INFO] [HTTP] GET /test/proxy HTTP/1.1
+[2026-07-01 19:11:23] [INFO] [ROUTE] Matched: '/test/proxy' -> device-manager:8000
+[2026-07-01 19:11:23] [INFO] [POOL] [Connect] New connection established: device-manager:8000 fd=7
+[2026-07-01 19:11:23] [INFO] [POOL] 🆕 NEW: slot=0 device-manager:8000 fd=7 (total_created=1)
+[2026-07-01 19:11:23] [INFO] [PROXY] Forward request:
+[2026-07-01 19:11:23] [INFO] [PROXY]   Host               : device-manager:8000
+[2026-07-01 19:11:23] [INFO] [PROXY]   X-Real-IP          : 172.20.0.1
+[2026-07-01 19:11:23] [INFO] [PROXY]   X-Forwarded-For    : 172.20.0.1
+[2026-07-01 19:11:23] [INFO] [PROXY]   X-Forwarded-Proto  : http
+[2026-07-01 19:11:23] [INFO] [PROXY]   X-Forwarded-Host   : curl/8.5.0
+[2026-07-01 19:11:23] [INFO] [HTTP] recv fd=7 bytes=322
+[2026-07-01 19:11:23] [INFO] [HTTP] HTTP/1.1 200 OK
+[2026-07-01 19:11:23] [INFO] [HTTP] Response: status=200 chunked=0 cl=215 close=0 keep_alive=1
+[2026-07-01 19:11:23] [INFO] [POOL] 🔄 RELEASE: slot=0 device-manager:8000 fd=7 requests=1 (keep-alive)
+[2026-07-01 19:11:23] [INFO] [HTTP] HTTP request processing end (backend_keep_alive=1)
+[2026-07-01 19:11:24] [INFO] [HTTP] recv fd=5 bytes=0
+[2026-07-01 19:11:24] [INFO] [HTTP] client closed fd=5
+[2026-07-01 19:11:24] [INFO] [HTTP] Keep-alive connection ended after 1 requests fd=5
+[2026-07-01 19:11:24] [INFO] [HTTP] Closed client fd=5 after 1 requests
+[2026-07-01 19:11:35] [INFO] [ACCEPT] fd=6 from 172.20.0.1:56096
+[2026-07-01 19:11:35] [INFO] [THREAD] Task enqueued: fd=6
+[2026-07-01 19:11:35] [INFO] [THREAD] Task dequeued: fd=6
+[2026-07-01 19:11:35] [INFO] [WORKER] Thread 125011194349248 handling fd=6
+[2026-07-01 19:11:35] [INFO] [HTTP] recv fd=6 bytes=240
+[2026-07-01 19:11:35] [INFO] [HTTP] Processing request #1 on fd=6
+[2026-07-01 19:11:35] [INFO] [PROTO] Protocol detected: HTTP
+[2026-07-01 19:11:35] [INFO] [HTTP] HTTP request processing start
+[2026-07-01 19:11:35] [INFO] [HTTP] POST /devices HTTP/1.1
+[2026-07-01 19:11:35] [INFO] [ROUTE] Matched: '/devices' -> device-manager:8000
+[2026-07-01 19:11:35] [INFO] [POOL] ✅ REUSE: slot=0 device-manager:8000 fd=7 requests=2 age=12s
+[2026-07-01 19:11:35] [INFO] [PROXY] Forward request:
+[2026-07-01 19:11:35] [INFO] [PROXY]   Host               : device-manager:8000
+[2026-07-01 19:11:35] [INFO] [PROXY]   X-Real-IP          : 172.20.0.1
+[2026-07-01 19:11:35] [INFO] [PROXY]   X-Forwarded-For    : 172.20.0.1
+[2026-07-01 19:11:35] [INFO] [PROXY]   X-Forwarded-Proto  : http
+[2026-07-01 19:11:35] [INFO] [PROXY]   X-Forwarded-Host   : curl/8.5.0
+[2026-07-01 19:11:36] [INFO] [HTTP] recv fd=7 bytes=155
+[2026-07-01 19:11:36] [INFO] [HTTP] HTTP/1.1 200 OK
+[2026-07-01 19:11:36] [INFO] [HTTP] Response: status=200 chunked=0 cl=49 close=0 keep_alive=1
+[2026-07-01 19:11:36] [INFO] [POOL] 🔄 RELEASE: slot=0 device-manager:8000 fd=7 requests=2 (keep-alive)
+[2026-07-01 19:11:36] [INFO] [HTTP] HTTP request processing end (backend_keep_alive=1)
+[2026-07-01 19:11:36] [INFO] [HTTP] recv fd=6 bytes=0
+[2026-07-01 19:11:36] [INFO] [HTTP] client closed fd=6
+[2026-07-01 19:11:36] [INFO] [HTTP] Keep-alive connection ended after 1 requests fd=6
+[2026-07-01 19:11:36] [INFO] [HTTP] Closed client fd=6 after 1 requests
+[2026-07-01 19:12:07] [INFO] [ACCEPT] fd=5 from 172.20.0.1:44092
+[2026-07-01 19:12:07] [INFO] [THREAD] Task enqueued: fd=5
+[2026-07-01 19:12:07] [INFO] [THREAD] Task dequeued: fd=5
+[2026-07-01 19:12:07] [INFO] [WORKER] Thread 125011177563840 handling fd=5
+[2026-07-01 19:12:07] [INFO] [HTTP] recv fd=5 bytes=274
+[2026-07-01 19:12:07] [INFO] [HTTP] Processing request #1 on fd=5
+[2026-07-01 19:12:07] [INFO] [PROTO] Protocol detected: WebSocket
+[2026-07-01 19:12:07] [INFO] [HTTP] GET /ws/connect HTTP/1.1
+[2026-07-01 19:12:07] [INFO] [WS] WebSocket request: GET /ws/connect
+[2026-07-01 19:12:07] [INFO] [ROUTE] Matched: '/ws/connect' -> device-manager:8000
+[2026-07-01 19:12:07] [INFO] [POOL] [Connect] New connection established: device-manager:8000 fd=8
+[2026-07-01 19:12:07] [INFO] [PROXY] Forward request:
+[2026-07-01 19:12:07] [INFO] [PROXY]   Host               : device-manager:8000
+[2026-07-01 19:12:07] [INFO] [PROXY]   X-Real-IP          : 172.20.0.1
+[2026-07-01 19:12:07] [INFO] [PROXY]   X-Forwarded-For    : 172.20.0.1
+[2026-07-01 19:12:07] [INFO] [PROXY]   X-Forwarded-Proto  : http
+[2026-07-01 19:12:07] [INFO] [PROXY]   X-Forwarded-Host   : VH8FXF0jWYqqQWLKHtv4pw==
+[2026-07-01 19:12:07] [INFO] [HTTP] recv fd=8 bytes=166
+[2026-07-01 19:12:07] [INFO] [HTTP] HTTP/1.1 101 Switching Protocols
+[2026-07-01 19:12:07] [INFO] [WS] WebSocket upgrade successful (101 Switching Protocols)
+[2026-07-01 19:12:07] [INFO] [WS] WebSocket tunnel established: client_fd=5 <-> backend_fd=8
+[2026-07-01 19:12:10] [INFO] [WS] Tunnel stats: client->backend 212 bytes, backend->client 91 bytes
+[2026-07-01 19:12:10] [INFO] [WS] WebSocket tunnel closed
+[2026-07-01 19:12:10] [INFO] [HTTP] Closed client fd=5 after 1 requests
+[2026-07-01 19:13:00] [INFO] [POOL] [Cleanup] Idle connection timeout: slot=0 backend=device-manager:8000 fd=7 idle=84s requests=2
+[2026-07-01 19:13:00] [INFO] [POOL] [Cleanup] Total cleaned: 1 connections
+[2026-07-01 19:13:00] [INFO] [POOL] [Pool Status] total=0 active=0 idle=0 | created=1 reused=1 closed=1
+[2026-07-01 19:13:43] [INFO] [ACCEPT] fd=6 from 172.20.0.1:50806
+[2026-07-01 19:13:43] [INFO] [THREAD] Task enqueued: fd=6
+[2026-07-01 19:13:43] [INFO] [THREAD] Task dequeued: fd=6
+[2026-07-01 19:13:43] [INFO] [WORKER] Thread 125011169171136 handling fd=6
+[2026-07-01 19:13:43] [INFO] [HTTP] recv fd=6 bytes=240
+[2026-07-01 19:13:43] [INFO] [HTTP] Processing request #1 on fd=6
+[2026-07-01 19:13:43] [INFO] [PROTO] Protocol detected: HTTP
+[2026-07-01 19:13:43] [INFO] [HTTP] HTTP request processing start
+[2026-07-01 19:13:43] [INFO] [HTTP] POST /devices HTTP/1.1
+[2026-07-01 19:13:43] [INFO] [ROUTE] Matched: '/devices' -> device-manager:8000
+[2026-07-01 19:13:43] [INFO] [POOL] [Connect] New connection established: device-manager:8000 fd=7
+[2026-07-01 19:13:43] [INFO] [POOL] 🆕 NEW: slot=0 device-manager:8000 fd=7 (total_created=2)
+[2026-07-01 19:13:43] [INFO] [PROXY] Forward request:
+[2026-07-01 19:13:43] [INFO] [PROXY]   Host               : device-manager:8000
+[2026-07-01 19:13:43] [INFO] [PROXY]   X-Real-IP          : 172.20.0.1
+[2026-07-01 19:13:43] [INFO] [PROXY]   X-Forwarded-For    : 172.20.0.1
+[2026-07-01 19:13:43] [INFO] [PROXY]   X-Forwarded-Proto  : http
+[2026-07-01 19:13:43] [INFO] [PROXY]   X-Forwarded-Host   : curl/8.5.0
+[2026-07-01 19:13:44] [INFO] [HTTP] recv fd=7 bytes=155
+[2026-07-01 19:13:44] [INFO] [HTTP] HTTP/1.1 200 OK
+[2026-07-01 19:13:44] [INFO] [HTTP] Response: status=200 chunked=0 cl=49 close=0 keep_alive=1
+[2026-07-01 19:13:44] [INFO] [POOL] 🔄 RELEASE: slot=0 device-manager:8000 fd=7 requests=1 (keep-alive)
+[2026-07-01 19:13:44] [INFO] [HTTP] HTTP request processing end (backend_keep_alive=1)
+[2026-07-01 19:13:44] [INFO] [HTTP] recv fd=6 bytes=0
+[2026-07-01 19:13:44] [INFO] [HTTP] client closed fd=6
+[2026-07-01 19:13:44] [INFO] [HTTP] Keep-alive connection ended after 1 requests fd=6
+[2026-07-01 19:13:44] [INFO] [HTTP] Closed client fd=6 after 1 requests
+[2026-07-01 19:14:01] [INFO] [ACCEPT] fd=5 from 172.20.0.1:40776
+[2026-07-01 19:14:01] [INFO] [THREAD] Task enqueued: fd=5
+[2026-07-01 19:14:01] [INFO] [THREAD] Task dequeued: fd=5
+[2026-07-01 19:14:01] [INFO] [WORKER] Thread 125011160778432 handling fd=5
+[2026-07-01 19:14:01] [INFO] [HTTP] recv fd=5 bytes=274
+[2026-07-01 19:14:01] [INFO] [HTTP] Processing request #1 on fd=5
+[2026-07-01 19:14:01] [INFO] [PROTO] Protocol detected: WebSocket
+[2026-07-01 19:14:01] [INFO] [HTTP] GET /ws/connect HTTP/1.1
+[2026-07-01 19:14:01] [INFO] [WS] WebSocket request: GET /ws/connect
+[2026-07-01 19:14:01] [INFO] [ROUTE] Matched: '/ws/connect' -> device-manager:8000
+[2026-07-01 19:14:01] [INFO] [POOL] [Connect] New connection established: device-manager:8000 fd=8
+[2026-07-01 19:14:01] [INFO] [PROXY] Forward request:
+[2026-07-01 19:14:01] [INFO] [PROXY]   Host               : device-manager:8000
+[2026-07-01 19:14:01] [INFO] [PROXY]   X-Real-IP          : 172.20.0.1
+[2026-07-01 19:14:01] [INFO] [PROXY]   X-Forwarded-For    : 172.20.0.1
+[2026-07-01 19:14:01] [INFO] [PROXY]   X-Forwarded-Proto  : http
+[2026-07-01 19:14:01] [INFO] [PROXY]   X-Forwarded-Host   : MoizrV8bL42En6pWh8I3gQ==
+[2026-07-01 19:14:01] [INFO] [HTTP] recv fd=8 bytes=166
+[2026-07-01 19:14:01] [INFO] [HTTP] HTTP/1.1 101 Switching Protocols
+[2026-07-01 19:14:01] [INFO] [WS] WebSocket upgrade successful (101 Switching Protocols)
+[2026-07-01 19:14:01] [INFO] [WS] WebSocket tunnel established: client_fd=5 <-> backend_fd=8
+[2026-07-01 19:14:02] [INFO] [WS] Tunnel stats: client->backend 140 bytes, backend->client 91 bytes
+[2026-07-01 19:14:02] [INFO] [WS] WebSocket tunnel closed
+[2026-07-01 19:14:02] [INFO] [HTTP] Closed client fd=5 after 1 requests
+[2026-07-01 19:15:00] [INFO] [POOL] [Cleanup] Idle connection timeout: slot=0 backend=device-manager:8000 fd=7 idle=76s requests=1
+[2026-07-01 19:15:00] [INFO] [POOL] [Cleanup] Total cleaned: 1 connections
+[2026-07-01 19:15:00] [INFO] [POOL] [Pool Status] total=0 active=0 idle=0 | created=2 reused=1 closed=2
+[2026-07-01 19:15:59] [INFO] [ACCEPT] fd=6 from 172.20.0.1:34162
+[2026-07-01 19:15:59] [INFO] [THREAD] Task enqueued: fd=6
+[2026-07-01 19:15:59] [INFO] [THREAD] Task dequeued: fd=6
+[2026-07-01 19:15:59] [INFO] [WORKER] Thread 125011152385728 handling fd=6
+[2026-07-01 19:15:59] [INFO] [HTTP] recv fd=6 bytes=240
+[2026-07-01 19:15:59] [INFO] [HTTP] Processing request #1 on fd=6
+[2026-07-01 19:15:59] [INFO] [PROTO] Protocol detected: HTTP
+[2026-07-01 19:15:59] [INFO] [HTTP] HTTP request processing start
+[2026-07-01 19:15:59] [INFO] [HTTP] POST /devices HTTP/1.1
+[2026-07-01 19:15:59] [INFO] [ROUTE] Matched: '/devices' -> device-manager:8000
+[2026-07-01 19:15:59] [INFO] [POOL] [Connect] New connection established: device-manager:8000 fd=7
+[2026-07-01 19:15:59] [INFO] [POOL] 🆕 NEW: slot=0 device-manager:8000 fd=7 (total_created=3)
+[2026-07-01 19:15:59] [INFO] [PROXY] Forward request:
+[2026-07-01 19:15:59] [INFO] [PROXY]   Host               : device-manager:8000
+[2026-07-01 19:15:59] [INFO] [PROXY]   X-Real-IP          : 172.20.0.1
+[2026-07-01 19:15:59] [INFO] [PROXY]   X-Forwarded-For    : 172.20.0.1
+[2026-07-01 19:15:59] [INFO] [PROXY]   X-Forwarded-Proto  : http
+[2026-07-01 19:15:59] [INFO] [PROXY]   X-Forwarded-Host   : curl/8.5.0
+[2026-07-01 19:16:00] [INFO] [HTTP] recv fd=7 bytes=155
+[2026-07-01 19:16:00] [INFO] [HTTP] HTTP/1.1 200 OK
+[2026-07-01 19:16:00] [INFO] [HTTP] Response: status=200 chunked=0 cl=49 close=0 keep_alive=1
+[2026-07-01 19:16:00] [INFO] [POOL] 🔄 RELEASE: slot=0 device-manager:8000 fd=7 requests=1 (keep-alive)
+[2026-07-01 19:16:00] [INFO] [HTTP] HTTP request processing end (backend_keep_alive=1)
+[2026-07-01 19:16:00] [INFO] [HTTP] recv fd=6 bytes=0
+[2026-07-01 19:16:00] [INFO] [HTTP] client closed fd=6
+[2026-07-01 19:16:00] [INFO] [HTTP] Keep-alive connection ended after 1 requests fd=6
+[2026-07-01 19:16:00] [INFO] [HTTP] Closed client fd=6 after 1 requests
+[2026-07-01 19:16:10] [INFO] [ACCEPT] fd=5 from 172.20.0.1:45420
+[2026-07-01 19:16:10] [INFO] [THREAD] Task enqueued: fd=5
+[2026-07-01 19:16:10] [INFO] [THREAD] Task dequeued: fd=5
+[2026-07-01 19:16:10] [INFO] [WORKER] Thread 125011143993024 handling fd=5
+[2026-07-01 19:16:10] [INFO] [HTTP] recv fd=5 bytes=274
+[2026-07-01 19:16:10] [INFO] [HTTP] Processing request #1 on fd=5
+[2026-07-01 19:16:10] [INFO] [PROTO] Protocol detected: WebSocket
+[2026-07-01 19:16:10] [INFO] [HTTP] GET /ws/connect HTTP/1.1
+[2026-07-01 19:16:10] [INFO] [WS] WebSocket request: GET /ws/connect
+[2026-07-01 19:16:10] [INFO] [ROUTE] Matched: '/ws/connect' -> device-manager:8000
+[2026-07-01 19:16:10] [INFO] [POOL] [Connect] New connection established: device-manager:8000 fd=8
+[2026-07-01 19:16:10] [INFO] [PROXY] Forward request:
+[2026-07-01 19:16:10] [INFO] [PROXY]   Host               : device-manager:8000
+[2026-07-01 19:16:10] [INFO] [PROXY]   X-Real-IP          : 172.20.0.1
+[2026-07-01 19:16:10] [INFO] [PROXY]   X-Forwarded-For    : 172.20.0.1
+[2026-07-01 19:16:10] [INFO] [PROXY]   X-Forwarded-Proto  : http
+[2026-07-01 19:16:10] [INFO] [PROXY]   X-Forwarded-Host   : YAyu09hXkS/WkWPeWAONJQ==
+[2026-07-01 19:16:10] [INFO] [HTTP] recv fd=8 bytes=166
+[2026-07-01 19:16:10] [INFO] [HTTP] HTTP/1.1 101 Switching Protocols
+[2026-07-01 19:16:10] [INFO] [WS] WebSocket upgrade successful (101 Switching Protocols)
+[2026-07-01 19:16:10] [INFO] [WS] WebSocket tunnel established: client_fd=5 <-> backend_fd=8
+[2026-07-01 19:16:12] [INFO] [WS] Tunnel stats: client->backend 140 bytes, backend->client 91 bytes
+[2026-07-01 19:16:12] [INFO] [WS] WebSocket tunnel closed
+[2026-07-01 19:16:12] [INFO] [HTTP] Closed client fd=5 after 1 requests
+[2026-07-01 19:17:30] [INFO] [POOL] [Cleanup] Idle connection timeout: slot=0 backend=device-manager:8000 fd=7 idle=90s requests=1
+[2026-07-01 19:17:30] [INFO] [POOL] [Cleanup] Total cleaned: 1 connections
+[2026-07-01 19:17:30] [INFO] [POOL] [Pool Status] total=0 active=0 idle=0 | created=3 reused=1 closed=3
+[2026-07-01 19:19:08] [INFO] [ACCEPT] fd=6 from 172.20.0.1:34042
+[2026-07-01 19:19:08] [INFO] [THREAD] Task enqueued: fd=6
+[2026-07-01 19:19:08] [INFO] [THREAD] Task dequeued: fd=6
+[2026-07-01 19:19:08] [INFO] [WORKER] Thread 125011135600320 handling fd=6
+[2026-07-01 19:19:08] [INFO] [HTTP] recv fd=6 bytes=274
+[2026-07-01 19:19:08] [INFO] [HTTP] Processing request #1 on fd=6
+[2026-07-01 19:19:08] [INFO] [PROTO] Protocol detected: WebSocket
+[2026-07-01 19:19:08] [INFO] [HTTP] GET /ws/connect HTTP/1.1
+[2026-07-01 19:19:08] [INFO] [WS] WebSocket request: GET /ws/connect
+[2026-07-01 19:19:08] [INFO] [ROUTE] Matched: '/ws/connect' -> device-manager:8000
+[2026-07-01 19:19:08] [INFO] [POOL] [Connect] New connection established: device-manager:8000 fd=7
+[2026-07-01 19:19:08] [INFO] [PROXY] Forward request:
+[2026-07-01 19:19:08] [INFO] [PROXY]   Host               : device-manager:8000
+[2026-07-01 19:19:08] [INFO] [PROXY]   X-Real-IP          : 172.20.0.1
+[2026-07-01 19:19:08] [INFO] [PROXY]   X-Forwarded-For    : 172.20.0.1
+[2026-07-01 19:19:08] [INFO] [PROXY]   X-Forwarded-Proto  : http
+[2026-07-01 19:19:08] [INFO] [PROXY]   X-Forwarded-Host   : HOmT5Nse+CivvYde1Ku9ww==
+[2026-07-01 19:19:08] [INFO] [HTTP] recv fd=7 bytes=166
+[2026-07-01 19:19:08] [INFO] [HTTP] HTTP/1.1 101 Switching Protocols
+[2026-07-01 19:19:08] [INFO] [WS] WebSocket upgrade successful (101 Switching Protocols)
+[2026-07-01 19:19:08] [INFO] [WS] WebSocket tunnel established: client_fd=6 <-> backend_fd=7
+[2026-07-01 19:21:11] [INFO] [RPS] Received signal 15, shutting down...
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011127207616 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011102029504 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011118814912 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011110422208 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011093636800 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011085244096 exiting
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011051673280 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011060065984 exiting
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011076851392 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011177563840 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task enqueued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Destroying thread pool: waiting for 20 workers to join
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011043280576 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011034887872 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011160778432 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011194349248 exiting
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011152385728 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011185956544 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011068458688 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011143993024 exiting
+[2026-07-01 19:21:11] [INFO] [THREAD] Task dequeued: fd=-1
+[2026-07-01 19:21:11] [INFO] [WORKER] Thread 125011169171136 exiting

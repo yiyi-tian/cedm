@@ -219,4 +219,7 @@ async def run_device():
 # =========================
 if __name__ == "__main__":
     log(f"🚀 Simulator start: {DEVICE_ID}")
-    asyncio.run(run_device())
+    try:
+        asyncio.run(run_device())
+    except KeyboardInterrupt:
+        print("\n👋 模拟器已停止")
