@@ -4,7 +4,7 @@
 #include "common.h"
 #include "config.h"
 
-void init_backend_pool(void);
+int init_backend_pool(int capacity, int connect_timeout);
 void shutdown_backend_pool(void);
 int get_backend_conn(backend_t* backend);
 void release_backend_conn(backend_t* backend, int fd, int keep_alive);

@@ -1,0 +1,46 @@
+# RPS 最小纯多线程版
+
+这是课程用的基线实现，用来直接展示“一条客户端连接对应一个线程”的阻塞 I/O 模型。增强版仍位于 `../rps-server`，现有 Docker Compose 也继续使用增强版。
+
+## 并发模型
+
+```text
+main thread: accept
+  └── detached client thread
+        ├── HTTP: client <-> backend（只处理一个请求）
+        └── WebSocket
+              ├── client thread: client -> backend
+              └── relay thread:  backend -> client
+```
+
+程序只调用阻塞式 `accept`、`connect`、`recv` 和 `send`。它没有线程池、任务队列、后端连接池，也没有 `select`、`poll` 或 `epoll`。
+
+## 构建和运行
+
+```bash
+make
+./rps start -c config/rps.conf
+./rps stop
+make test
+```
+
+配置保留监听地址、监听端口和最长前缀路由：
+
+```ini
+listen_ip = 0.0.0.0
+listen_port = 8001
+route1 = / device-manager 8000
+```
+
+如果传入增强版配置，`worker_count`、`backend_pool_size` 等未知字段会被忽略。
+
+## 明确限制
+
+- 每条 HTTP 客户端连接只代理一个请求，完成后关闭，不支持 keep-alive 和 pipelining。
+- 请求正文只支持唯一且合法的 `Content-Length`；拒绝 chunked 和 `Expect`。
+- 每次请求都重新连接后端；响应通过 `Connection: close` 确定结束。
+- WebSocket 只检查 101 握手并原样搬运字节，不解析 frame。
+- 线程数量不设上限，也不等待 detached 客户端线程优雅退出。
+- 不提供 TLS、限流、缓存、异步日志或生产级慢连接防护。
+
+这些限制是刻意保留的：该目录用于解释最小纯多线程模型，而不是替代增强版。

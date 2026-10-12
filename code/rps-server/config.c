@@ -11,11 +11,29 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>   /* 新增：用于 errno */
+#include <signal.h>
+#include <sys/file.h>
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <limits.h>
 
 #include "logger.h"  /* 新增：使用带标签的日志 */
 
 static route_entry_t g_route_table[MAX_ROUTES];
 static int g_route_table_size = 0;
+static int g_pid_fd = -1;
+
+static int resolve_ipv4(const char* host, char* output, size_t output_size) {
+    struct addrinfo hints = {0};
+    struct addrinfo* result = NULL;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, NULL, &hints, &result) != 0 || !result) return -1;
+    struct sockaddr_in* address = (struct sockaddr_in*)result->ai_addr;
+    int ok = inet_ntop(AF_INET, &address->sin_addr, output, output_size) != NULL;
+    freeaddrinfo(result);
+    return ok ? 0 : -1;
+}
 
 int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
     FILE* fp = fopen(config_path, "r");
@@ -29,7 +47,11 @@ int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
     memset(cfg, 0, sizeof(*cfg));
     strcpy(cfg->listen_ip, "0.0.0.0");
     cfg->listen_port = 8001;
-    cfg->worker_count = 20;
+    cfg->worker_count = DEFAULT_WORKER_COUNT;
+    cfg->backend_pool_size = DEFAULT_BACKEND_POOL_SIZE;
+    cfg->queue_capacity = DEFAULT_QUEUE_CAPACITY;
+    cfg->max_websocket_connections = DEFAULT_MAX_WEBSOCKET_CONNECTIONS;
+    cfg->connect_timeout = DEFAULT_CONNECT_TIMEOUT;
     g_route_table_size = 0;
 
     char line[1024];
@@ -77,6 +99,14 @@ int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
         } else if (strcmp(key, "worker_count") == 0) {
             cfg->worker_count = atoi(value);
             LOG_INFO("CONFIG", "  worker_count = %d", cfg->worker_count);
+        } else if (strcmp(key, "backend_pool_size") == 0) {
+            cfg->backend_pool_size = atoi(value);
+        } else if (strcmp(key, "queue_capacity") == 0) {
+            cfg->queue_capacity = atoi(value);
+        } else if (strcmp(key, "max_websocket_connections") == 0) {
+            cfg->max_websocket_connections = atoi(value);
+        } else if (strcmp(key, "connect_timeout") == 0) {
+            cfg->connect_timeout = atoi(value);
         } else if (strncmp(key, "route", 5) == 0) {
             if (g_route_table_size >= MAX_ROUTES) {
                 LOG_INFO("CONFIG", "Warning: max routes exceeded, ignoring extra route");
@@ -86,8 +116,19 @@ int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
             char ip[64];
             int port;
             if (sscanf(value, "%255s %63s %d", prefix, ip, &port) == 3) {
-                strncpy(g_route_table[g_route_table_size].prefix, prefix, sizeof(g_route_table[g_route_table_size].prefix) - 1);
-                strncpy(g_route_table[g_route_table_size].backend.ip, ip, sizeof(g_route_table[g_route_table_size].backend.ip) - 1);
+                if (strlen(prefix) >= sizeof(g_route_table[0].prefix) ||
+                    strlen(ip) >= sizeof(g_route_table[0].backend.ip) ||
+                    port <= 0 || port > 65535) {
+                    LOG_INFO("CONFIG", "Warning: invalid route at line %d", line_num);
+                    continue;
+                }
+                snprintf(g_route_table[g_route_table_size].prefix,
+                         sizeof(g_route_table[g_route_table_size].prefix), "%s", prefix);
+                if (resolve_ipv4(ip, g_route_table[g_route_table_size].backend.ip,
+                                 sizeof(g_route_table[g_route_table_size].backend.ip)) < 0) {
+                    LOG_INFO("CONFIG", "Warning: cannot resolve backend '%s'", ip);
+                    continue;
+                }
                 g_route_table[g_route_table_size].backend.port = port;
                 LOG_INFO("CONFIG", "  route[%d] = '%s' -> %s:%d",
                          g_route_table_size, prefix, ip, port);
@@ -104,17 +145,20 @@ int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
         LOG_INFO("CONFIG", "Invalid listen_port in config: %d", cfg->listen_port);
         return -1;
     }
-    if (cfg->worker_count <= 0 || cfg->worker_count > 128) {
-        LOG_INFO("CONFIG", "worker_count adjusted from %d to 20 (valid range: 1-128)", cfg->worker_count);
-        cfg->worker_count = 20;
-    }
+    if (cfg->worker_count <= 0 || cfg->worker_count > 256) cfg->worker_count = DEFAULT_WORKER_COUNT;
+    if (cfg->backend_pool_size <= 0 || cfg->backend_pool_size > 4096) cfg->backend_pool_size = DEFAULT_BACKEND_POOL_SIZE;
+    if (cfg->queue_capacity <= 0 || cfg->queue_capacity > 65535) cfg->queue_capacity = DEFAULT_QUEUE_CAPACITY;
+    if (cfg->max_websocket_connections <= 0 || cfg->max_websocket_connections > 2048) cfg->max_websocket_connections = DEFAULT_MAX_WEBSOCKET_CONNECTIONS;
+    if (cfg->connect_timeout <= 0 || cfg->connect_timeout > 60) cfg->connect_timeout = DEFAULT_CONNECT_TIMEOUT;
     if (g_route_table_size == 0) {
         LOG_INFO("CONFIG", "ERROR: No routes found in config");
         return -1;
     }
 
-    LOG_INFO("CONFIG", "Config loaded successfully: %d routes, listen %s:%d, workers=%d",
-             g_route_table_size, cfg->listen_ip, cfg->listen_port, cfg->worker_count);
+    LOG_INFO("CONFIG", "Config loaded: routes=%d listen=%s:%d workers=%d queue=%d backend_pool=%d ws=%d connect_timeout=%ds",
+             g_route_table_size, cfg->listen_ip, cfg->listen_port, cfg->worker_count,
+             cfg->queue_capacity, cfg->backend_pool_size, cfg->max_websocket_connections,
+             cfg->connect_timeout);
     return 0;
 }
 
@@ -145,19 +189,26 @@ backend_t route_match(const char* request_path) {
 }
 
 int create_pid_file(void) {
-    int fd = open("/tmp/rps.pid", O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) {
+    g_pid_fd = open("/tmp/rps.pid", O_RDWR | O_CREAT, 0644);
+    if (g_pid_fd < 0 || flock(g_pid_fd, LOCK_EX | LOCK_NB) < 0) {
         LOG_INFO("RPS", "Failed to create pid file: errno=%d", errno);
+        if (g_pid_fd >= 0) close(g_pid_fd);
+        g_pid_fd = -1;
+        return -1;
+    }
+    if (ftruncate(g_pid_fd, 0) < 0) {
+        close(g_pid_fd);
+        g_pid_fd = -1;
         return -1;
     }
     char buf[64];
     int len = snprintf(buf, sizeof(buf), "%d\n", (int)getpid());
-    if (write(fd, buf, (size_t)len) != len) {
+    if (write(g_pid_fd, buf, (size_t)len) != len) {
         LOG_INFO("RPS", "Failed to write pid file: errno=%d", errno);
-        close(fd);
+        close(g_pid_fd);
+        g_pid_fd = -1;
         return -1;
     }
-    close(fd);
     LOG_INFO("RPS", "PID file created: /tmp/rps.pid (pid=%d)", (int)getpid());
     return 0;
 }
@@ -175,13 +226,34 @@ int read_pid_file(pid_t* pid_out) {
         return -1;
     }
     fclose(fp);
+    if (kill((pid_t)pid, 0) < 0 && errno == ESRCH) {
+        LOG_INFO("RPS", "Stale PID file: %d", pid);
+        return -1;
+    }
+    char proc_path[64];
+    char executable[PATH_MAX];
+    snprintf(proc_path, sizeof(proc_path), "/proc/%d/exe", pid);
+    ssize_t executable_len = readlink(proc_path, executable, sizeof(executable) - 1);
+    if (executable_len <= 0) return -1;
+    executable[executable_len] = '\0';
+    const char* basename = strrchr(executable, '/');
+    basename = basename ? basename + 1 : executable;
+    if (strcmp(basename, "rps") != 0) {
+        LOG_INFO("RPS", "PID %d is not an rps process", pid);
+        return -1;
+    }
     *pid_out = (pid_t)pid;
     LOG_INFO("RPS", "Read PID from file: %d", pid);
     return 0;
 }
 
 void remove_pid_file(void) {
-    if (unlink("/tmp/rps.pid") == 0) {
-        LOG_INFO("RPS", "PID file removed: /tmp/rps.pid");
+    if (g_pid_fd >= 0) {
+        if (unlink("/tmp/rps.pid") == 0) {
+            LOG_INFO("RPS", "PID file removed: /tmp/rps.pid");
+        }
+        flock(g_pid_fd, LOCK_UN);
+        close(g_pid_fd);
+        g_pid_fd = -1;
     }
 }

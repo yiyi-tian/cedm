@@ -5,13 +5,19 @@
 #define _GNU_SOURCE
 
 #include <pthread.h>
+#include <signal.h>
 #include <stddef.h>
 
 #define MAX_HEADERS 64
 #define MAX_LINE 4096
+#define MAX_HEADER_SIZE (32 * 1024)
 #define KEEP_ALIVE_TIMEOUT 15
 #define MAX_KEEP_ALIVE_REQUESTS 100
-#define BACKEND_POOL_SIZE 50
+#define DEFAULT_WORKER_COUNT 128
+#define DEFAULT_BACKEND_POOL_SIZE 256
+#define DEFAULT_QUEUE_CAPACITY 2048
+#define DEFAULT_MAX_WEBSOCKET_CONNECTIONS 256
+#define DEFAULT_CONNECT_TIMEOUT 5
 #define BACKEND_IDLE_TIMEOUT 60
 #define MAX_ROUTES 100
 
@@ -52,6 +58,10 @@ typedef struct {
     char listen_ip[64];
     int listen_port;
     int worker_count;
+    int backend_pool_size;
+    int queue_capacity;
+    int max_websocket_connections;
+    int connect_timeout;
 } rps_server_config_t;
 
 typedef struct {
@@ -65,6 +75,6 @@ typedef struct {
     time_t reused_at;
 } backend_conn_t;
 
-extern volatile int running;
+extern volatile sig_atomic_t running;
 
 #endif

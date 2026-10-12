@@ -5,10 +5,11 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <netdb.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 #include <errno.h>
@@ -17,10 +18,14 @@
 #include "common.h"
 #include "logger.h"
 
-extern volatile int running;
-
-static backend_conn_t g_backend_pool[BACKEND_POOL_SIZE];
+static backend_conn_t* g_backend_pool = NULL;
+static int g_backend_pool_capacity = 0;
+static int g_connect_timeout = DEFAULT_CONNECT_TIMEOUT;
 static pthread_mutex_t g_backend_pool_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_cleanup_cond = PTHREAD_COND_INITIALIZER;
+static pthread_t g_cleanup_tid;
+static int g_cleanup_started = 0;
+static int g_cleanup_stop = 0;
 static int g_total_connections_created = 0;
 static int g_total_connections_reused = 0;
 static int g_total_connections_closed = 0;
@@ -28,7 +33,7 @@ static int g_total_connections_closed = 0;
 static void log_pool_status(void) {
     int active = 0, idle = 0, total = 0;
     pthread_mutex_lock(&g_backend_pool_mutex);
-    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
+    for (int i = 0; i < g_backend_pool_capacity; i++) {
         if (g_backend_pool[i].is_valid) {
             total++;
             if (g_backend_pool[i].in_use) {
@@ -47,20 +52,36 @@ static void log_pool_status(void) {
 static void* pool_cleanup_thread(void* arg) {
     (void)arg;
     LOG_INFO("POOL", "[Cleanup Thread] Started, checking every 30s");
-    while (running) {
-        sleep(30);
+    pthread_mutex_lock(&g_backend_pool_mutex);
+    while (!g_cleanup_stop) {
+        struct timespec deadline;
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_sec += 30;
+        pthread_cond_timedwait(&g_cleanup_cond, &g_backend_pool_mutex, &deadline);
+        if (g_cleanup_stop) break;
+        pthread_mutex_unlock(&g_backend_pool_mutex);
         int cleaned = cleanup_idle_connections();
         if (cleaned > 0) {
             log_pool_status();
         }
+        pthread_mutex_lock(&g_backend_pool_mutex);
     }
+    pthread_mutex_unlock(&g_backend_pool_mutex);
     LOG_INFO("POOL", "[Cleanup Thread] Exiting");
     return NULL;
 }
 
-void init_backend_pool(void) {
+int init_backend_pool(int capacity, int connect_timeout) {
     pthread_mutex_lock(&g_backend_pool_mutex);
-    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
+    g_backend_pool = calloc((size_t)capacity, sizeof(*g_backend_pool));
+    if (!g_backend_pool) {
+        pthread_mutex_unlock(&g_backend_pool_mutex);
+        return -1;
+    }
+    g_backend_pool_capacity = capacity;
+    g_connect_timeout = connect_timeout;
+    g_cleanup_stop = 0;
+    for (int i = 0; i < g_backend_pool_capacity; i++) {
         g_backend_pool[i].fd = -1;
         g_backend_pool[i].is_valid = 0;
         g_backend_pool[i].in_use = 0;
@@ -77,13 +98,19 @@ void init_backend_pool(void) {
     g_total_connections_reused = 0;
     g_total_connections_closed = 0;
 
-    pthread_t cleanup_tid;
-    pthread_create(&cleanup_tid, NULL, pool_cleanup_thread, NULL);
-    pthread_detach(cleanup_tid);
+    int rc = pthread_create(&g_cleanup_tid, NULL, pool_cleanup_thread, NULL);
+    if (rc != 0) {
+        free(g_backend_pool);
+        g_backend_pool = NULL;
+        g_backend_pool_capacity = 0;
+        return -1;
+    }
+    g_cleanup_started = 1;
 
     LOG_INFO("POOL", "[Pool] Backend pool initialized: size=%d idle_timeout=%ds",
-        BACKEND_POOL_SIZE, BACKEND_IDLE_TIMEOUT);
+        g_backend_pool_capacity, BACKEND_IDLE_TIMEOUT);
     log_pool_status();
+    return 0;
 }
 
 int cleanup_idle_connections(void) {
@@ -91,7 +118,7 @@ int cleanup_idle_connections(void) {
     int cleaned = 0;
 
     pthread_mutex_lock(&g_backend_pool_mutex);
-    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
+    for (int i = 0; i < g_backend_pool_capacity; i++) {
         if (g_backend_pool[i].is_valid && !g_backend_pool[i].in_use) {
             time_t idle_time = now - g_backend_pool[i].last_used;
             if (idle_time > BACKEND_IDLE_TIMEOUT) {
@@ -126,31 +153,16 @@ int connect_backend(backend_t* backend) {
         LOG_INFO("POOL", "[Connect] socket failed: errno=%d", errno);
         return -1;
     }
+    struct timeval timeout = {.tv_sec = g_connect_timeout, .tv_usec = 0};
+    setsockopt(sockfd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 
-    struct addrinfo hints;
-    struct addrinfo* res = NULL;
-
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-
-    char port_str[16];
-    snprintf(port_str, sizeof(port_str), "%d", backend->port);
-
-    int ret = getaddrinfo(backend->ip, port_str, &hints, &res);
-    if (ret != 0 || !res) {
-        LOG_INFO("POOL", "[Connect] DNS resolve failed: %s:%d (%s)",
-            backend->ip, backend->port, gai_strerror(ret));
-        close(sockfd);
-        return -1;
-    }
-
-    struct sockaddr_in* addr = (struct sockaddr_in*)res->ai_addr;
-
-    if (connect(sockfd, (struct sockaddr*)addr, sizeof(*addr)) < 0) {
+    struct sockaddr_in addr = {0};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons((uint16_t)backend->port);
+    if (inet_pton(AF_INET, backend->ip, &addr.sin_addr) != 1 ||
+        connect(sockfd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
         LOG_INFO("POOL", "[Connect] connect failed: %s:%d errno=%d",
             backend->ip, backend->port, errno);
-        freeaddrinfo(res);
         close(sockfd);
         return -1;
     }
@@ -158,7 +170,6 @@ int connect_backend(backend_t* backend) {
     LOG_INFO("POOL", "[Connect] New connection established: %s:%d fd=%d",
         backend->ip, backend->port, sockfd);
 
-    freeaddrinfo(res);
     return sockfd;
 }
 
@@ -168,16 +179,16 @@ int get_backend_conn(backend_t* backend) {
     /* 首先尝试从连接池获取空闲连接 */
     pthread_mutex_lock(&g_backend_pool_mutex);
 
-    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
+    for (int i = 0; i < g_backend_pool_capacity; i++) {
         if (g_backend_pool[i].is_valid &&
             !g_backend_pool[i].in_use &&
             strcmp(g_backend_pool[i].backend.ip, backend->ip) == 0 &&
             g_backend_pool[i].backend.port == backend->port) {
 
             /* 检查连接是否仍然有效 */
-            int error = 0;
-            socklen_t len = sizeof(error);
-            if (getsockopt(g_backend_pool[i].fd, SOL_SOCKET, SO_ERROR, &error, &len) == 0 && error == 0) {
+            char probe;
+            ssize_t probe_rc = recv(g_backend_pool[i].fd, &probe, 1, MSG_PEEK | MSG_DONTWAIT);
+            if (probe_rc < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
                 g_backend_pool[i].in_use = 1;
                 g_backend_pool[i].last_used = time(NULL);
                 g_backend_pool[i].request_count++;
@@ -221,28 +232,8 @@ int get_backend_conn(backend_t* backend) {
     /* 将新连接加入连接池 */
     pthread_mutex_lock(&g_backend_pool_mutex);
 
-    /* 再次检查是否有其他线程刚刚创建了相同后端的连接 */
-    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
-        if (g_backend_pool[i].is_valid &&
-            !g_backend_pool[i].in_use &&
-            strcmp(g_backend_pool[i].backend.ip, backend->ip) == 0 &&
-            g_backend_pool[i].backend.port == backend->port) {
-            /* 找到了一个空闲连接，使用它而不是新建的 */
-            g_backend_pool[i].in_use = 1;
-            g_backend_pool[i].last_used = time(NULL);
-            g_backend_pool[i].request_count++;
-            int fd = g_backend_pool[i].fd;
-            close(new_fd);
-            g_total_connections_reused++;
-            LOG_INFO("POOL", "⚡ RACE: using existing connection fd=%d slot=%d (closed new fd=%d)",
-                fd, i, new_fd);
-            pthread_mutex_unlock(&g_backend_pool_mutex);
-            return fd;
-        }
-    }
-
     /* 查找空闲槽位 */
-    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
+    for (int i = 0; i < g_backend_pool_capacity; i++) {
         if (!g_backend_pool[i].is_valid) {
             g_backend_pool[i].backend = *backend;
             g_backend_pool[i].fd = new_fd;
@@ -274,7 +265,7 @@ void release_backend_conn(backend_t* backend, int fd, int keep_alive) {
     pthread_mutex_lock(&g_backend_pool_mutex);
 
     int found = 0;
-    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
+    for (int i = 0; i < g_backend_pool_capacity; i++) {
         if (g_backend_pool[i].fd == fd && g_backend_pool[i].is_valid) {
             if (keep_alive && g_backend_pool[i].in_use) {
                 g_backend_pool[i].in_use = 0;
@@ -315,9 +306,17 @@ void release_backend_conn(backend_t* backend, int fd, int keep_alive) {
 }
 
 void shutdown_backend_pool(void) {
+    if (g_cleanup_started) {
+        pthread_mutex_lock(&g_backend_pool_mutex);
+        g_cleanup_stop = 1;
+        pthread_cond_signal(&g_cleanup_cond);
+        pthread_mutex_unlock(&g_backend_pool_mutex);
+        pthread_join(g_cleanup_tid, NULL);
+        g_cleanup_started = 0;
+    }
     pthread_mutex_lock(&g_backend_pool_mutex);
     int count = 0;
-    for (int i = 0; i < BACKEND_POOL_SIZE; i++) {
+    for (int i = 0; i < g_backend_pool_capacity; i++) {
         if (g_backend_pool[i].is_valid) {
             LOG_INFO("POOL", "[Pool] Shutdown: closing slot=%d %s:%d fd=%d requests=%d",
                 i,
@@ -331,6 +330,9 @@ void shutdown_backend_pool(void) {
             count++;
         }
     }
+    free(g_backend_pool);
+    g_backend_pool = NULL;
+    g_backend_pool_capacity = 0;
     pthread_mutex_unlock(&g_backend_pool_mutex);
 
     LOG_INFO("POOL", "[Pool] Shutdown complete: closed %d connections", count);
