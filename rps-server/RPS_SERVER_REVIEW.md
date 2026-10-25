@@ -1,6 +1,8 @@
 # RPS 反向代理服务器代码复盘
 
-> 复盘对象：`code/rps-server`
+> 历史文档：本文记录迁移前的阻塞线程版，不描述当前 epoll 实现。当前架构和验证见 [README.md](README.md) 与 [VALIDATION.md](VALIDATION.md)。
+>
+> 复盘对象：迁移前的 `rps-server`
 > 代码版本：Git `aae6b97`（工作区原有 `logs/access.log` 行尾差异，本次未修改）
 > 分析方式：静态代码审计，并用仓库内历史 `logs/access.log` 交叉核对部分执行路径；没有把历史日志当作当前环境的性能测试结果。
 

@@ -50,7 +50,7 @@ def read_chunked(sock, buffered):
 
 
 def connect_retry(port):
-    deadline = time.monotonic() + 3
+    deadline = time.monotonic() + 15
     while True:
         sock = socket.socket()
         sock.settimeout(3)

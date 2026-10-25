@@ -6,10 +6,13 @@
 
 异步数据库 + Redis缓存 + 反向代理服务
 
-## 问题
-为什么使用线程池?（先改成一个请求一个连接）
-连接的管理（userAgent <-> RPS , RPS <-> BizServer）
-userAgent和BizServer是N：1的关系
+## 项目结构
+
+- `device-manager/`：Sanic 设备管理服务，使用 MySQL 与 Redis。
+- `rps-server/`：默认代理，单线程 epoll LT，支持 HTTP 流式转发、后端连接复用及 WebSocket。
+- `rps-server-minimal/`：独立教学基线，保持一连接一线程的阻塞模型。
+
+主代理的配置兼容说明、构建与测试见 [rps-server/README.md](rps-server/README.md)，实测结果见 [验证记录](rps-server/VALIDATION.md)。
 
 # rps
 * cd rps-server
@@ -20,7 +23,7 @@ userAgent和BizServer是N：1的关系
 * config-path: /config/rps.conf
 
 ## 部署
-* cd cedm/code
+* cd cedm
 * docker compose up --build 
 * docker compose up -d (后台运行)
 * docker-compose.yml中使用了代理服务 \

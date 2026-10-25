@@ -98,7 +98,7 @@ int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
             LOG_INFO("CONFIG", "  listen_port = %d", cfg->listen_port);
         } else if (strcmp(key, "worker_count") == 0) {
             cfg->worker_count = atoi(value);
-            LOG_INFO("CONFIG", "  worker_count = %d", cfg->worker_count);
+            LOG_INFO("CONFIG", "  worker_count = %d (deprecated, ignored by single-thread reactor)", cfg->worker_count);
         } else if (strcmp(key, "backend_pool_size") == 0) {
             cfg->backend_pool_size = atoi(value);
         } else if (strcmp(key, "queue_capacity") == 0) {
