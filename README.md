@@ -22,7 +22,7 @@ HTTP / WebSocket 客户端
           └── Redis：缓存与实时状态
 ```
 
-本项目以教学和实验为目标。多线程收益取决于负载及部署环境，测试方法、性能数据和已知问题见 [验证报告](rps-server/VALIDATION.md)。
+本项目以教学和实验为目标。多线程收益取决于负载及部署环境，测试方法、性能数据和已知问题见 [验证报告](rps-server/docs/validation.md)。
 
 ## 快速开始
 
@@ -133,9 +133,13 @@ make -C rps-server test-multi
 
 测试覆盖 HTTP/WebSocket、连接复用、并发、背压、容量限制、故障清理和停机。代理使用 `/tmp/rps.pid`；测试前应确保同一 PID 命名空间没有正在运行的 RPS，各版本不要并行测试。
 
-- [主代理验证与性能报告](rps-server/VALIDATION.md)：环境、命令、测量结果及限制。
-- [单线程基线验证](rps-server/VALIDATION_SINGLE.md)：历史对照记录。
+- [主代理验证与性能报告](rps-server/docs/validation.md)：环境、命令、测量结果及限制。
+- [主代理架构与协议行为](rps-server/docs/architecture.md)：连接状态、资源所有权及并发设计。
 - [最小版说明](rps-server-minimal/README.md)：独立版本的运行与测试方式。
+
+## 文档组织
+
+根 README 负责系统介绍、完整部署及文档导航；模块 README 负责各自的运行、配置和测试。深入设计与验证放在对应模块的 `docs/`，性能原始数据保留在 `benchmarks/`。旧版本设计和复盘通过 Git 历史查阅，不在当前文档中重复维护。
 
 ## 贡献
 

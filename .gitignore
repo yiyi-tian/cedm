@@ -1,8 +1,23 @@
+# Python environments and caches
 venv/
+.venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+
+# Local configuration
 .env
-rps.c
+.env.*
+!.env.example
+
+# Build outputs
 *.o
 rps
-.env
+rps.c
+
+# Runtime logs
+logs/
+*.log
+
+# Ad-hoc benchmark outputs; reviewed baseline data remains tracked
+**/benchmarks/local/

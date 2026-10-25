@@ -1,6 +1,6 @@
 # 多线程 epoll 验证
 
-基线提交：`e2a0c21ecc9b74bb4030387149c7f9a7443fe26e`（目录上移及单线程 epoll 完整版本）。多线程改造在 `refactor/rps-multi-reactor` 分支完成；本文记录本地验证结果，不代表已部署或发布。此前阻塞版与单线程版的记录保留在 [VALIDATION_SINGLE.md](VALIDATION_SINGLE.md)。
+基线提交：`e2a0c21ecc9b74bb4030387149c7f9a7443fe26e`（目录上移及单线程 epoll 完整版本）。多线程改造在 `refactor/rps-multi-reactor` 分支完成；本文记录本地验证结果，不代表已部署或发布。历史验证可通过 Git 查阅；当前报告保留对照所需的基线提交、复现命令及原始测量数据。
 
 ## 功能与资源
 
@@ -59,7 +59,7 @@ CPU 时间与自愿/非自愿上下文切换从 `/proc/<pid>/task/*` 累加，�
 
 ## 三轮对照结果（中位数）
 
-[完整原始数据及中位数](benchmarks/multireactor.json)包含 60 次测量，全部操作成功；同时保存 p50/p95/p99、用户态/内核态 CPU 时间、上下文切换、RSS 峰值、线程数和 fd 数。WebSocket 的一次操作表示完成一个双向回显会话，其余表示一个 HTTP 请求。
+[完整原始数据及中位数](../benchmarks/multireactor.json)包含 60 次测量，全部操作成功；同时保存 p50/p95/p99、用户态/内核态 CPU 时间、上下文切换、RSS 峰值、线程数和 fd 数。WebSocket 的一次操作表示完成一个双向回显会话，其余表示一个 HTTP 请求。
 
 | 场景 | 版本/事件循环数 | 操作/秒 | p95（ms） | CPU ms/操作 | 自愿切换 | 非自愿切换 | RSS 峰值（KiB） |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -93,3 +93,14 @@ CPU 时间与自愿/非自愿上下文切换从 `/proc/<pid>/task/*` 累加，�
 压测进程与后端已分离，发压进一步拆为两个进程；后端监听容量也扩大以避免小 backlog 干扰。该设计降低了 Python 单进程瓶颈，但共享开发环境仍有调度波动，不能仅凭 CPU 未跑满就证明所有非代理瓶颈都被排除，因此不把结果解释为生产最大容量。
 
 本机验证日志位于 /tmp/rps-multi-validation/，基线二进制来自 /tmp/rps-single-epoll-baseline/rps-server/；交付依赖的是基线提交及仓库中的脚本，不依赖临时目录。
+
+## 测量数据的版本管理
+
+`benchmarks/multireactor.json` 是本报告引用的已审核基准数据，随代码提交。临时压测输出放在忽略目录 `rps-server/benchmarks/local/` 或系统临时目录；不要直接覆盖已提交的基准文件。
+
+```sh
+mkdir -p rps-server/benchmarks/local
+python3 rps-server/tests/benchmark.py --baseline /path/to/baseline/rps --output rps-server/benchmarks/local/run.json
+```
+
+需要更新正式基准时，核对测试条件、结果与限制，将选定数据移出 `local/`，并同步更新报告。运行日志与临时结果不作为默认提交内容。
