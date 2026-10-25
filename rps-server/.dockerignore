@@ -12,3 +12,4 @@ bin
 
 logs
 *.log
+rps-test

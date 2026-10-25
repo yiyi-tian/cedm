@@ -10,6 +10,8 @@ import threading
 from pathlib import Path
 from test_websocket_integration import listening_socket, connect_with_retry, recv_until, RPS_BINARY, PID_FILE
 
+from test_support import reactor_config, reactor_threads, expected_threads
+
 
 def main():
     if PID_FILE.exists():
@@ -45,7 +47,7 @@ def main():
     process = None
     with tempfile.TemporaryDirectory(prefix='rps-ws-flow-') as temp:
         cfg = Path(temp)/'rps.conf'
-        cfg.write_text(f'listen_ip = 127.0.0.1\nlisten_port = {port}\nroute1 = / 127.0.0.1 {backend.getsockname()[1]}\n')
+        cfg.write_text(reactor_config() + f'listen_ip = 127.0.0.1\nlisten_port = {port}\nroute1 = / 127.0.0.1 {backend.getsockname()[1]}\n')
         with open(Path(temp)/'run.log', 'w') as logs:
             try:
                 command = shlex.split(os.environ.get('RPS_RUNNER', '')) + [str(RPS_BINARY), 'start', '-c', str(cfg)]

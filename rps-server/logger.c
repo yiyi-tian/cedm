@@ -9,8 +9,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <time.h>
+#include <pthread.h>
 
 static FILE* g_log_file = NULL;
+static pthread_mutex_t g_log_mutex = PTHREAD_MUTEX_INITIALIZER;
+static _Thread_local int g_worker_id = -1;
+
+void log_set_worker_id(int worker_id) {
+    g_worker_id = worker_id;
+}
 
 // 获取当前时间字符串
 static void get_time_str(char* buf, size_t size) {
@@ -94,9 +101,10 @@ void log_write(log_level_t level, const char* tag, const char* format, ...) {
 
     // 格式化日志： [时间] [级别] [标签] 消息
     char log_line[LOG_MAX_LINE + 64];
-    snprintf(log_line, sizeof(log_line), "[%s] [%s] [%s] %s\n", time_buf, level_str(level), tag,
-             msg_buf);
+    snprintf(log_line, sizeof(log_line), "[%s] [%s] [%s] worker=%d %s\n", time_buf,
+             level_str(level), tag, g_worker_id, msg_buf);
 
+    pthread_mutex_lock(&g_log_mutex);
     // 输出到终端
     printf("%s", log_line);
     fflush(stdout);
@@ -106,4 +114,5 @@ void log_write(log_level_t level, const char* tag, const char* format, ...) {
         fputs(log_line, g_log_file);
         fflush(g_log_file);
     }
+    pthread_mutex_unlock(&g_log_mutex);
 }

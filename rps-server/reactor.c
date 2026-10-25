@@ -4,6 +4,7 @@
 #include "backend_pool.h"
 #include "config.h"
 #include "logger.h"
+#include "fault.h"
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -52,12 +53,15 @@ typedef struct connection {
     int client_read_paused, backend_read_paused;
     struct connection* next;
 } connection_t;
-typedef struct {
-    int epfd, listener, count, ws_count;
+struct reactor {
+    int epfd, count;
+    server_shared_t* shared;
+    atomic_int* load;
+    backend_pool_t pool;
     uint64_t next_token;
     connection_t* connections;
     const rps_server_config_t* config;
-} reactor_t;
+};
 static double now_seconds(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -90,7 +94,7 @@ static void endpoint_close(reactor_t* reactor, connection_t* connection, endpoin
     endpoint->events = 0;
     endpoint->token = 0;
     if (endpoint == &connection->backend) {
-        backend_pool_forget(endpoint->fd);
+        backend_pool_forget(&reactor->pool, endpoint->fd);
     }
     close(endpoint->fd);
     endpoint->fd = -1;
@@ -109,7 +113,7 @@ static void connection_close(reactor_t* reactor, connection_t* connection, const
     endpoint_close(reactor, connection, &connection->client, "client close");
     endpoint_close(reactor, connection, &connection->backend, "backend close");
     if (connection->ws_reserved) {
-        reactor->ws_count--;
+        quota_release(&reactor->shared->websockets);
         connection->ws_reserved = 0;
     }
     connection->connecting = 0;
@@ -251,11 +255,10 @@ static void start_backend(reactor_t* reactor, connection_t* connection) {
         return;
     }
     if (connection->request.websocket) {
-        if (reactor->ws_count >= reactor->config->max_websocket_connections) {
+        if (!quota_reserve(&reactor->shared->websockets)) {
             error_response(reactor, connection, 503, "Service Unavailable");
             return;
         }
-        reactor->ws_count++;
         connection->ws_reserved = 1;
     }
     if (http_request_wire(&connection->request, &connection->route, connection->client_ip,
@@ -264,7 +267,8 @@ static void start_backend(reactor_t* reactor, connection_t* connection) {
         return;
     }
     if (!connection->request.websocket) {
-        connection->backend.fd = backend_pool_take(&connection->route, now_seconds());
+        connection->backend.fd =
+            backend_pool_take(&reactor->pool, &connection->route, now_seconds());
         if (connection->backend.fd >= 0) {
             backend_connected(connection);
             return;
@@ -277,7 +281,7 @@ static void start_backend(reactor_t* reactor, connection_t* connection) {
         return;
     }
     if (!connection->request.websocket) {
-        backend_pool_track(&connection->route, connection->backend.fd);
+        backend_pool_track(&reactor->pool, &connection->route, connection->backend.fd);
     }
     if (bounded_send_queue(connection->backend.fd) < 0) {
         connection_log(connection, "backend SO_SNDBUF failed", errno);
@@ -400,7 +404,7 @@ static void complete_response(reactor_t* reactor, connection_t* connection) {
             return;
         }
         connection->backend = (endpoint_t){.fd = -1};
-        backend_pool_release(fd, now_seconds());
+        backend_pool_release(&reactor->pool, fd, now_seconds());
     } else {
         endpoint_close(reactor, connection, &connection->backend, "response boundary reached");
     }
@@ -718,54 +722,30 @@ static void handle_event(reactor_t* reactor, connection_t* connection, int backe
     refresh_interests(reactor, connection);
 }
 
-static void accept_ready(reactor_t* reactor) {
-    for (int budget = 0; budget < 64 && running; budget++) {
-        struct sockaddr_in peer;
-        socklen_t len = sizeof(peer);
-        int fd =
-            accept4(reactor->listener, (struct sockaddr*)&peer, &len, SOCK_NONBLOCK | SOCK_CLOEXEC);
-        if (fd < 0) {
-            if (errno == EINTR) {
-                budget--;
-                continue;
-            }
-            if (errno != EAGAIN && errno != EWOULDBLOCK) {
-                LOG_ERROR("ACCEPT", "fd=%d errno=%d", reactor->listener, errno);
-            }
-            return;
-        }
-        /* queue_capacity is reused as a total active-client cap, not a work queue. */
-        if (reactor->count >= reactor->config->queue_capacity) {
-            LOG_WARN("ACCEPT", "fd=%d connection limit", fd);
-            close(fd);
-            continue;
-        }
-        if (bounded_send_queue(fd) < 0) {
-            LOG_ERROR("ACCEPT", "fd=%d SO_SNDBUF errno=%d", fd, errno);
-            close(fd);
-            continue;
-        }
-        connection_t* connection = calloc(1, sizeof(*connection));
-        if (!connection) {
-            LOG_ERROR("ACCEPT", "fd=%d allocation failed", fd);
-            close(fd);
-            continue;
-        }
-        connection->client.fd = fd;
-        connection->backend.fd = -1;
-        connection->state = ACCEPTED;
-        connection->client_in.limit = connection->backend_out.limit = QUEUE_LIMIT;
-        connection->backend_in.limit = connection->client_out.limit = QUEUE_LIMIT;
-        connection->last_activity = now_seconds();
-        inet_ntop(AF_INET, &peer.sin_addr, connection->client_ip, sizeof(connection->client_ip));
-        snprintf(connection->peer, sizeof(connection->peer), "%s:%d", connection->client_ip,
-                 ntohs(peer.sin_port));
-        connection->next = reactor->connections;
-        reactor->connections = connection;
-        reactor->count++;
-        connection_log(connection, "new client", 0);
-        refresh_interests(reactor, connection);
+void reactor_attach(reactor_t* reactor, int fd, const struct sockaddr_in* peer) {
+    connection_t* connection = NULL;
+    if (bounded_send_queue(fd) < 0 || test_fail("connection_alloc") ||
+        !(connection = calloc(1, sizeof(*connection)))) {
+        LOG_ERROR("ACCEPT", "connection setup failed fd=%d errno=%d", fd, errno);
+        close(fd);
+        atomic_fetch_sub(reactor->load, 1);
+        quota_release(&reactor->shared->clients);
+        return;
     }
+    connection->client.fd = fd;
+    connection->backend.fd = -1;
+    connection->state = ACCEPTED;
+    connection->client_in.limit = connection->backend_out.limit = QUEUE_LIMIT;
+    connection->backend_in.limit = connection->client_out.limit = QUEUE_LIMIT;
+    connection->last_activity = now_seconds();
+    inet_ntop(AF_INET, &peer->sin_addr, connection->client_ip, sizeof(connection->client_ip));
+    snprintf(connection->peer, sizeof(connection->peer), "%s:%d", connection->client_ip,
+             ntohs(peer->sin_port));
+    connection->next = reactor->connections;
+    reactor->connections = connection;
+    reactor->count++;
+    connection_log(connection, "new client", 0);
+    refresh_interests(reactor, connection);
 }
 
 static void collect_closed(reactor_t* reactor) {
@@ -783,14 +763,18 @@ static void collect_closed(reactor_t* reactor) {
         buffer_free(&connection->backend_out);
         free(connection);
         reactor->count--;
+        atomic_fetch_sub(reactor->load, 1);
+        quota_release(&reactor->shared->clients);
     }
 }
 
 static void timeout_check(reactor_t* reactor) {
     double now = now_seconds();
-    backend_pool_expire(now);
+    backend_pool_expire(&reactor->pool, now);
     for (connection_t* connection = reactor->connections; connection;
          connection = connection->next) {
+        /* EOF can finish after all output was sent: no further EPOLLOUT is guaranteed. */
+        finished_write(reactor, connection);
         if (connection->closed) {
             continue;
         }
@@ -820,88 +804,71 @@ static void timeout_check(reactor_t* reactor) {
     }
 }
 
-int reactor_run(const rps_server_config_t* config) {
-    reactor_t reactor = {.epfd = -1, .listener = -1, .next_token = 1, .config = config};
-    int result = -1, option = 1;
-    if (backend_pool_init(config->backend_pool_size) < 0) {
-        goto cleanup;
+reactor_t* reactor_create(const rps_server_config_t* config, server_shared_t* shared,
+                          atomic_int* load) {
+    reactor_t* reactor = test_fail("reactor_alloc") ? NULL : calloc(1, sizeof(*reactor));
+    if (!reactor) {
+        return NULL;
     }
-    reactor.epfd = epoll_create1(EPOLL_CLOEXEC);
-    reactor.listener = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (reactor.epfd < 0 || reactor.listener < 0) {
-        goto cleanup;
+    reactor->epfd = epoll_create1(EPOLL_CLOEXEC);
+    if (reactor->epfd < 0) {
+        free(reactor);
+        return NULL;
     }
-    struct sockaddr_in addr = {.sin_family = AF_INET,
-                               .sin_port = htons((uint16_t)config->listen_port)};
-    if (inet_pton(AF_INET, config->listen_ip, &addr.sin_addr) != 1) {
-        goto cleanup;
+    reactor->config = config;
+    reactor->shared = shared;
+    reactor->load = load;
+    reactor->next_token = CONTROL_STATUS;
+    backend_pool_init(&reactor->pool, &shared->backends);
+    return reactor;
+}
+
+int reactor_add_control(reactor_t* reactor, int fd, uint64_t token) {
+    struct epoll_event event = {.events = EPOLLIN, .data.u64 = token};
+    return epoll_ctl(reactor->epfd, EPOLL_CTL_ADD, fd, &event);
+}
+
+int reactor_poll(reactor_t* reactor, reactor_control_fn control, void* context) {
+    struct epoll_event events[128];
+    if (test_fail("reactor_poll")) {
+        errno = EIO;
+        return -1;
     }
-    if (setsockopt(reactor.listener, SOL_SOCKET, SO_REUSEADDR, &option, sizeof(option)) < 0 ||
-        bind(reactor.listener, (struct sockaddr*)&addr, sizeof(addr)) < 0 ||
-        listen(reactor.listener, 1024) < 0) {
-        goto cleanup;
+    int count = epoll_wait(reactor->epfd, events, 128, 200);
+    if (count < 0) {
+        return errno == EINTR ? 0 : -1;
     }
-    struct epoll_event listen_event = {.events = EPOLLIN, .data.u64 = 1};
-    if (epoll_ctl(reactor.epfd, EPOLL_CTL_ADD, reactor.listener, &listen_event) < 0) {
-        goto cleanup;
-    }
-    LOG_INFO("RPS",
-             "epoll LT listening %s:%d fd=%d; worker_count ignored; backend pool enabled; "
-             "queue_capacity=active client cap",
-             config->listen_ip, config->listen_port, reactor.listener);
-    result = 0;
-    while (running) {
-        struct epoll_event events[128];
-        int n = epoll_wait(reactor.epfd, events, 128, 200);
-        if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            LOG_ERROR("EPOLL", "epoll_wait errno=%d", errno);
-            result = -1;
-            break;
+    for (int i = 0; i < count && !atomic_load(&reactor->shared->stopping); i++) {
+        uint64_t token = events[i].data.u64;
+        if (token <= CONTROL_STATUS) {
+            control(context, token);
+            continue;
         }
-        for (int i = 0; i < n && running; i++) {
-            uint64_t token = events[i].data.u64;
-            if (token == 1) {
-                accept_ready(&reactor);
-                continue;
-            }
-            for (connection_t* connection = reactor.connections; connection;
-                 connection = connection->next) {
-                if (connection->closed) {
-                    continue;
-                }
-                if (token == connection->client.token || token == connection->backend.token) {
-                    handle_event(&reactor, connection, token == connection->backend.token,
-                                 events[i].events);
-                    break;
-                }
+        for (connection_t* connection = reactor->connections; connection;
+             connection = connection->next) {
+            if (!connection->closed &&
+                (token == connection->client.token || token == connection->backend.token)) {
+                handle_event(reactor, connection, token == connection->backend.token,
+                             events[i].events);
+                break;
             }
         }
-        timeout_check(&reactor);
-        collect_closed(&reactor);
     }
-cleanup:
-    if (result < 0) {
-        LOG_ERROR("RPS", "reactor initialization/run failed errno=%d", errno);
+    timeout_check(reactor);
+    collect_closed(reactor);
+    return 0;
+}
+
+void reactor_destroy(reactor_t* reactor) {
+    if (!reactor) {
+        return;
     }
-    if (reactor.listener >= 0) {
-        if (reactor.epfd >= 0) {
-            epoll_ctl(reactor.epfd, EPOLL_CTL_DEL, reactor.listener, NULL);
-        }
-        close(reactor.listener);
-        reactor.listener = -1;
-    }
-    for (connection_t* connection = reactor.connections; connection;
+    for (connection_t* connection = reactor->connections; connection;
          connection = connection->next) {
-        connection_close(&reactor, connection, "server shutdown", 0);
+        connection_close(reactor, connection, "server shutdown", 0);
     }
-    collect_closed(&reactor);
-    backend_pool_destroy();
-    if (reactor.epfd >= 0) {
-        close(reactor.epfd);
-    }
-    LOG_INFO("RPS", "Server shutdown complete");
-    return result;
+    collect_closed(reactor);
+    backend_pool_destroy(&reactor->pool);
+    close(reactor->epfd);
+    free(reactor);
 }

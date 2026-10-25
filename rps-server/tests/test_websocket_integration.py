@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 
 
+from test_support import reactor_config, reactor_threads, expected_threads
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 RPS_BINARY = PROJECT_DIR / "rps"
 PID_FILE = Path("/tmp/rps.pid")
@@ -99,10 +101,9 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="rps-integration-") as temp_dir:
             config_path = Path(temp_dir) / "rps.conf"
-            config_path.write_text(
+            config_path.write_text(reactor_config() +
                 "listen_ip = 127.0.0.1\n"
                 f"listen_port = {proxy_port}\n"
-                "worker_count = 2\n"
                 f"route1 = / 127.0.0.1 {backend_port}\n",
                 encoding="utf-8",
             )

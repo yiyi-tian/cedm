@@ -17,6 +17,8 @@ import tempfile
 import threading
 import time
 
+from test_support import reactor_config, reactor_threads, expected_threads
+
 ROOT = Path(__file__).resolve().parents[1]
 PID = Path('/tmp/rps.pid')
 BIG = b'z' * (10 * 1024 * 1024)
@@ -73,6 +75,7 @@ class Backend(socketserver.BaseRequestHandler):
                 return
             if path == '/eof':
                 s.sendall(b'HTTP/1.0 200 OK\r\n\r\neof-body')
+                time.sleep(.2)  # EOF arrives after the client output queue has drained.
                 return
             if path == '/chunkbad':
                 s.sendall(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nX\r\nbad')
@@ -163,7 +166,7 @@ def main():
     process = None
     with tempfile.TemporaryDirectory(prefix='rps-epoll-') as temp:
         cfg = Path(temp) / 'rps.conf'
-        cfg.write_text(f'listen_ip = 127.0.0.1\nlisten_port = {port}\nconnect_timeout = 1\nqueue_capacity = 512\n'
+        cfg.write_text(reactor_config() + f'listen_ip = 127.0.0.1\nlisten_port = {port}\nconnect_timeout = 1\nqueue_capacity = 512\n'
                        f'route1 = / 127.0.0.1 {backend.server_address[1]}\n'
                        f'route2 = /fail 127.0.0.1 {unavailable.getsockname()[1]}\n'
                        f'route3 = /connect-timeout 127.0.0.1 {saturated.getsockname()[1]}\n')
@@ -185,7 +188,7 @@ def main():
             fd_dir = Path(f'/proc/{server_pid}/fd')
             time.sleep(0.1)
             baseline = len(list(fd_dir.iterdir()))
-            assert len(list(Path(f'/proc/{server_pid}/task').iterdir())) == 1
+            assert len(list(Path(f'/proc/{server_pid}/task').iterdir())) == expected_threads()
             assert request(port, '/echo', 'POST', b'a\0b'*4096) == (200, b'a\0b'*4096)
             assert request(port, '/echo', 'POST', b'b'*(2*1048576)) == (200, b'b'*(2*1048576))
             assert request(port, '/chunk-fragment') == (200, b'abc')
@@ -302,7 +305,7 @@ def main():
                 print(f'PASS: 15s client idle; streaming response survives beyond 30s ({duration:.2f}s)')
             time.sleep(0.3)
             assert len(list(fd_dir.iterdir())) == baseline, (baseline, len(list(fd_dir.iterdir())))
-            print(f'PASS: fd count returns to baseline {baseline}; single event-loop thread')
+            print(f'PASS: fd count returns to baseline {baseline}; configured event-loop thread count')
             pending = socket.create_connection(('127.0.0.1', port), timeout=5)
             pending.sendall(b'GET /stall HTTP/1.1\r\nHost: t\r\n\r\n')
             half = socket.create_connection(('127.0.0.1', port), timeout=5)

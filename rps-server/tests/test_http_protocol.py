@@ -8,6 +8,8 @@ import threading
 import time
 from pathlib import Path
 
+from test_support import reactor_config, reactor_threads, expected_threads
+
 ROOT = Path(__file__).resolve().parent.parent
 PID_FILE = Path("/tmp/rps.pid")
 
@@ -102,8 +104,8 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="rps-http-") as temp_dir:
             config = Path(temp_dir) / "rps.conf"
-            config.write_text(
-                f"listen_ip = 127.0.0.1\nlisten_port = {proxy_port}\nworker_count = 4\n"
+            config.write_text(reactor_config() +
+                f"listen_ip = 127.0.0.1\nlisten_port = {proxy_port}\n"
                 f"route1 = / 127.0.0.1 {backend_port}\n",
                 encoding="utf-8",
             )

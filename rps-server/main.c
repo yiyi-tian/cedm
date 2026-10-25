@@ -1,17 +1,13 @@
 #include "common.h"
 #include "config.h"
 #include "logger.h"
-#include "reactor.h"
+#include "service.h"
+#include <pthread.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
-volatile sig_atomic_t running = 1;
-static void stop_signal(int sig) {
-    (void)sig;
-    running = 0;
-}
 int main(int argc, char** argv) {
     if (argc == 2 && !strcmp(argv[1], "stop")) {
         pid_t pid;
@@ -24,10 +20,11 @@ int main(int argc, char** argv) {
         fprintf(stderr, "Usage: ./rps start -c <config-path> | ./rps stop\n");
         return 1;
     }
-    struct sigaction sa = {0};
-    sa.sa_handler = stop_signal;
-    sigemptyset(&sa.sa_mask);
-    if (sigaction(SIGINT, &sa, NULL) < 0 || sigaction(SIGTERM, &sa, NULL) < 0) {
+    sigset_t shutdown_signals;
+    sigemptyset(&shutdown_signals);
+    sigaddset(&shutdown_signals, SIGINT);
+    sigaddset(&shutdown_signals, SIGTERM);
+    if (pthread_sigmask(SIG_BLOCK, &shutdown_signals, NULL) != 0) {
         return 1;
     }
     log_init();
@@ -38,7 +35,7 @@ int main(int argc, char** argv) {
     }
     int result = 1;
     if (parse_config_file(argv[3], &config) == 0) {
-        result = reactor_run(&config) < 0;
+        result = service_run(&config) < 0;
     }
     remove_pid_file();
     log_close();

@@ -15,7 +15,8 @@
 #define BACKEND_READ_TIMEOUT 10
 #define SEND_TIMEOUT 5
 #define MAX_KEEP_ALIVE_REQUESTS 100
-#define DEFAULT_WORKER_COUNT 128
+#define DEFAULT_REACTOR_THREADS 1
+#define MAX_REACTOR_THREADS 64
 #define DEFAULT_BACKEND_POOL_SIZE 256
 #define DEFAULT_QUEUE_CAPACITY 2048
 #define DEFAULT_MAX_WEBSOCKET_CONNECTIONS 256
@@ -41,13 +42,12 @@ typedef struct {
 typedef struct {
     char listen_ip[64];
     int listen_port;
-    int worker_count;
+    int reactor_threads;
     int backend_pool_size;
     int queue_capacity;
     int max_websocket_connections;
     int connect_timeout;
 } rps_server_config_t;
 
-extern volatile sig_atomic_t running;
 
 #endif

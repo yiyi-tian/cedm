@@ -19,6 +19,8 @@ import time
 from test_http_protocol import connect_retry
 from test_websocket_integration import recv_until
 
+from test_support import reactor_config, reactor_threads, expected_threads
+
 ROOT = Path(__file__).resolve().parents[1]
 PID = Path('/tmp/rps.pid')
 FIRST_BODY = threading.Event()
@@ -149,7 +151,7 @@ def main():
     process = None
     with tempfile.TemporaryDirectory(prefix='rps-compat-') as temp:
         config = Path(temp) / 'rps.conf'
-        config.write_text(f'listen_ip = 127.0.0.1\nlisten_port = {port}\nbackend_pool_size = 1\n'
+        config.write_text(reactor_config() + f'listen_ip = 127.0.0.1\nlisten_port = {port}\nbackend_pool_size = 1\n'
                           f'queue_capacity = 32\nmax_websocket_connections = 1\n'
                           f'route1 = / 127.0.0.1 {backend.server_address[1]}\n')
         with open(Path(temp) / 'run.log', 'w+') as output:
@@ -158,17 +160,18 @@ def main():
                 process = subprocess.Popen(command, cwd=temp, stdout=output, stderr=subprocess.STDOUT)
                 connect_retry(port).close()
                 server_pid = int(PID.read_text())
-                assert len(list(Path(f'/proc/{server_pid}/task').iterdir())) == 1
-                first = request(port)
-                assert first == request(port), 'different clients should reuse the same backend'
-                with socket.create_connection(('127.0.0.1', port), timeout=8) as held:
-                    held.sendall(b'GET /hold HTTP/1.1\r\nHost: test\r\n\r\n')
-                    assert HOLD_ENTERED.wait(3)
-                    temporary = request(port)
-                    assert temporary != first, 'busy pool slot must not be shared'
-                    RELEASE_HOLD.set()
-                    assert response(held) == first
-                assert request(port) == first, 'temporary connection must not replace managed slot'
+                assert len(list(Path(f'/proc/{server_pid}/task').iterdir())) == expected_threads()
+                if reactor_threads() == 1:
+                    first = request(port)
+                    assert first == request(port), 'different clients should reuse the same backend'
+                    with socket.create_connection(('127.0.0.1', port), timeout=8) as held:
+                        held.sendall(b'GET /hold HTTP/1.1\r\nHost: test\r\n\r\n')
+                        assert HOLD_ENTERED.wait(3)
+                        temporary = request(port)
+                        assert temporary != first, 'busy pool slot must not be shared'
+                        RELEASE_HOLD.set()
+                        assert response(held) == first
+                    assert request(port) == first, 'temporary connection must not replace managed slot'
                 upload(port, False)
                 upload(port, True)
                 assert request(port, '/304') == (304, b'')
@@ -177,7 +180,7 @@ def main():
                 stale = request(port, '/close')
                 time.sleep(0.3)
                 assert request(port) != stale, 'backend EOF must invalidate the pooled socket'
-                print('PASS: CL/chunked >2 MiB streaming uploads, cross-client reuse, full/dirty/stale pool, 304')
+                print('PASS: CL/chunked >2 MiB streaming uploads, dirty/stale pool, 304; cross-client/full-pool checks in single mode')
                 with socket.create_connection(('127.0.0.1', port), timeout=25) as ws:
                     ws.sendall(b'GET /ws HTTP/1.1\r\nHost: test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n')
                     assert recv_until(ws, b'\r\n\r\n').startswith(b'HTTP/1.1 101')
@@ -187,9 +190,9 @@ def main():
                     time.sleep(16)
                     ws.sendall(b'still-alive')
                     assert ws.recv(64) == b'still-alive'
-                    assert len(list(Path(f'/proc/{server_pid}/task').iterdir())) == 1
+                    assert len(list(Path(f'/proc/{server_pid}/task').iterdir())) == expected_threads()
                     assert request(port)[0] == 200
-                print('PASS: idle WebSocket survives 16s; session cap, single thread and independent HTTP')
+                print('PASS: idle WebSocket survives 16s; session cap, configured thread count and independent HTTP')
                 time.sleep(0.3)
                 stable = len(list(Path(f'/proc/{server_pid}/fd').iterdir()))
                 for _ in range(40):

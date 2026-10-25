@@ -18,7 +18,7 @@
 │   ├── storage/                 # MySQL、Redis 及存储访问
 │   ├── models/                  # 业务数据结构
 │   └── tests/                   # 测试与设备模拟器
-├── rps-server/                  # 主版本：单线程 epoll LT、流式转发、后端连接池
+├── rps-server/                  # 主版本：可配置 epoll LT 工作线程、流式转发、线程私有后端池
 ├── rps-server-minimal/          # 教学最小版：一连接一线程的阻塞模型
 ├── docker-compose.yml          # 默认部署 epoll 主版本及业务依赖
 └── README.md                   # 项目说明与部署入口
@@ -26,7 +26,7 @@
 
 - 修改前确定目标版本，不自动将改动复制到两个 RPS 版本。
 - 不向教学最小版引入 `select`、`poll`、`epoll` 等 I/O 多路复用机制；不擅自给教学最小版增加线程池、连接池等复杂架构。
-- `rps-server` 保持单线程事件循环、非阻塞网络 I/O、流式正文和后端复用；涉及并发模型调整时按架构变更处理。
+- `rps-server` 默认单线程，使用 `reactor_threads` 显式启用多线程；每条连接和后端 socket 由所属事件循环独占，容量参数保持全进程含义。保持非阻塞网络 I/O、流式正文和线程内后端复用；涉及并发模型调整时按架构变更处理。
 - 各版本的具体能力与限制以对应 README、实现及测试为依据，不假定两者功能完全一致。
 
 ## 3. 编码规范
@@ -99,6 +99,9 @@ docs(repo): 补充 AI 编程协作约定
 
 ```sh
 make -C rps-server test
+RPS_TEST_THREADS=2 make -C rps-server test
+RPS_TEST_THREADS=4 make -C rps-server test
+make -C rps-server test-multi
 make -C rps-server-minimal test
 ```
 

@@ -14,6 +14,8 @@ import tempfile
 import threading
 import time
 
+from test_support import reactor_config, reactor_threads, expected_threads
+
 ROOT = Path(__file__).resolve().parents[1]
 PID = Path('/tmp/rps.pid')
 
@@ -45,7 +47,7 @@ def main():
     process = None
     with tempfile.TemporaryDirectory(prefix='rps-curl-') as temp:
         cfg = Path(temp)/'rps.conf'
-        cfg.write_text(f'listen_ip = 127.0.0.1\nlisten_port = {port}\nroute1 = / 127.0.0.1 {backend.server_port}\n')
+        cfg.write_text(reactor_config() + f'listen_ip = 127.0.0.1\nlisten_port = {port}\nroute1 = / 127.0.0.1 {backend.server_port}\n')
         with open(Path(temp)/'rps.log', 'w') as logs:
             try:
                 command = shlex.split(os.environ.get('RPS_RUNNER', '')) + [str(ROOT/'rps'), 'start', '-c', str(cfg)]

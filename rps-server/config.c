@@ -47,7 +47,7 @@ int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
     memset(cfg, 0, sizeof(*cfg));
     strcpy(cfg->listen_ip, "0.0.0.0");
     cfg->listen_port = 8001;
-    cfg->worker_count = DEFAULT_WORKER_COUNT;
+    cfg->reactor_threads = DEFAULT_REACTOR_THREADS;
     cfg->backend_pool_size = DEFAULT_BACKEND_POOL_SIZE;
     cfg->queue_capacity = DEFAULT_QUEUE_CAPACITY;
     cfg->max_websocket_connections = DEFAULT_MAX_WEBSOCKET_CONNECTIONS;
@@ -97,8 +97,19 @@ int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
             cfg->listen_port = atoi(value);
             LOG_INFO("CONFIG", "  listen_port = %d", cfg->listen_port);
         } else if (strcmp(key, "worker_count") == 0) {
-            cfg->worker_count = atoi(value);
-            LOG_INFO("CONFIG", "  worker_count = %d (deprecated, ignored by single-thread reactor)", cfg->worker_count);
+            LOG_ERROR("CONFIG", "worker_count was removed; use reactor_threads (1..64)");
+            fclose(fp);
+            return -1;
+        } else if (strcmp(key, "reactor_threads") == 0) {
+            char* end = NULL;
+            errno = 0;
+            long count = strtol(value, &end, 10);
+            if (errno || end == value || *end || count < 1 || count > MAX_REACTOR_THREADS) {
+                LOG_ERROR("CONFIG", "reactor_threads must be an integer from 1 to %d", MAX_REACTOR_THREADS);
+                fclose(fp);
+                return -1;
+            }
+            cfg->reactor_threads = (int)count;
         } else if (strcmp(key, "backend_pool_size") == 0) {
             cfg->backend_pool_size = atoi(value);
         } else if (strcmp(key, "queue_capacity") == 0) {
@@ -145,7 +156,6 @@ int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
         LOG_INFO("CONFIG", "Invalid listen_port in config: %d", cfg->listen_port);
         return -1;
     }
-    if (cfg->worker_count <= 0 || cfg->worker_count > 256) cfg->worker_count = DEFAULT_WORKER_COUNT;
     if (cfg->backend_pool_size <= 0 || cfg->backend_pool_size > 4096) cfg->backend_pool_size = DEFAULT_BACKEND_POOL_SIZE;
     if (cfg->queue_capacity <= 0 || cfg->queue_capacity > 65535) cfg->queue_capacity = DEFAULT_QUEUE_CAPACITY;
     if (cfg->max_websocket_connections <= 0 || cfg->max_websocket_connections > 2048) cfg->max_websocket_connections = DEFAULT_MAX_WEBSOCKET_CONNECTIONS;
@@ -155,8 +165,8 @@ int parse_config_file(const char* config_path, rps_server_config_t* cfg) {
         return -1;
     }
 
-    LOG_INFO("CONFIG", "Config loaded: routes=%d listen=%s:%d workers=%d queue=%d backend_pool=%d ws=%d connect_timeout=%ds",
-             g_route_table_size, cfg->listen_ip, cfg->listen_port, cfg->worker_count,
+    LOG_INFO("CONFIG", "Config loaded: routes=%d listen=%s:%d reactor_threads=%d queue=%d backend_pool=%d ws=%d connect_timeout=%ds",
+             g_route_table_size, cfg->listen_ip, cfg->listen_port, cfg->reactor_threads,
              cfg->queue_capacity, cfg->backend_pool_size, cfg->max_websocket_connections,
              cfg->connect_timeout);
     return 0;

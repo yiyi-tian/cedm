@@ -15,6 +15,7 @@ typedef enum { LOG_LEVEL_INFO, LOG_LEVEL_WARN, LOG_LEVEL_ERROR, LOG_LEVEL_DEBUG 
 
 // 初始化日志系统（创建目录和文件）
 void log_init(void);
+void log_set_worker_id(int worker_id);
 
 // 关闭日志系统
 void log_close(void);
