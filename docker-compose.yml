@@ -4,6 +4,12 @@ services:
     build:
       context: ./rps-server
       dockerfile: Dockerfile
+      network: ${BUILD_NETWORK:-default}
+      entitlements:
+        - network.host
+      args:
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-${HTTP_PROXY:-}}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-${HTTPS_PROXY:-}}
 
     container_name: rps
 
@@ -28,9 +34,12 @@ services:
     build:
       context: ./device-manager
       dockerfile: Dockerfile
+      network: ${BUILD_NETWORK:-default}
+      entitlements:
+        - network.host
       args:
-        HTTP_PROXY: ${BUILD_HTTP_PROXY:-}
-        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-}
+        HTTP_PROXY: ${BUILD_HTTP_PROXY:-${HTTP_PROXY:-}}
+        HTTPS_PROXY: ${BUILD_HTTPS_PROXY:-${HTTPS_PROXY:-}}
 
     container_name: device-manager
 

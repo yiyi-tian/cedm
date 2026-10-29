@@ -12,7 +12,7 @@ from pathlib import Path
 from test_support import reactor_config, reactor_threads, expected_threads
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
-RPS_BINARY = PROJECT_DIR / "rps"
+RPS_BINARY = PROJECT_DIR / "build" / "rps"
 PID_FILE = Path("/tmp/rps.pid")
 
 

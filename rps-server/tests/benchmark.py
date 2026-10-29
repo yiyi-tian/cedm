@@ -217,7 +217,7 @@ def measure(binary, reactors, scenario, backend_port, backend_pid, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--baseline', type=Path, required=True)
-    parser.add_argument('--candidate', type=Path, default=ROOT / 'rps')
+    parser.add_argument('--candidate', type=Path, default=ROOT / 'build' / 'rps')
     parser.add_argument('--requests', type=int, default=200)
     parser.add_argument('--concurrency', type=int, default=16)
     parser.add_argument('--generator-processes', type=int, default=2)

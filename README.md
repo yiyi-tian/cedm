@@ -30,7 +30,7 @@ HTTP / WebSocket 客户端
 
 | 用途 | 要求 |
 | --- | --- |
-| 完整服务栈 | Docker Engine、Docker Compose v2 |
+| 完整服务栈 | Docker Engine、Docker Compose（支持 `build --print`）、Buildx |
 | 本地构建 RPS | Linux、支持 C11 的 GCC、GNU Make、POSIX threads |
 | RPS 自动化测试 | Python 3、curl；内存与竞争检查另需 Valgrind |
 | 请求示例 | curl |
@@ -43,7 +43,8 @@ HTTP / WebSocket 客户端
 
 ```sh
 docker compose config --quiet
-docker compose up --build -d
+./scripts/build-images.sh
+docker compose up -d --no-build
 docker compose ps
 docker compose logs -f app rps
 ```
@@ -64,14 +65,28 @@ curl -fsS http://localhost:8001/
 docker compose stop
 ```
 
-构建业务镜像如需网络代理，可在根目录创建不提交的 `.env`，例如：
+### 构建网络与代理
+
+[构建脚本](scripts/build-images.sh)先使用 Compose 解析配置和镜像标签，再调用 Buildx Bake 显式授权 `network.host` 并加载镜像。本机 Compose 5.6.1 / Buildx 0.38.1 的直接 `compose build` 路径曾出现 host entitlement 未获授权错误，因此上述流程将构建与启动分开。参见 [Docker Buildx 授权说明](https://docs.docker.com/reference/cli/docker/buildx/bake/#allow)及 [Compose 对应问题](https://github.com/docker/compose/issues/14345)。
+
+默认 `BUILD_NETWORK=default`。Linux 主机能联网而 Docker 默认构建网络出现 `Temporary failure in name resolution` 时，在根目录不提交的 `.env` 中设置：
+
+```dotenv
+BUILD_NETWORK=host
+```
+
+这仅改变 Dockerfile `RUN` 阶段的构建网络，运行中的服务仍使用 Compose bridge 网络，指标采集所需的独立容器网络命名空间保持不变。该设置是构建侧的绕行方案，不代表宿主机 Docker bridge 的 DNS/出网问题已经根治。
+
+两个镜像的构建均优先使用 `BUILD_HTTP_PROXY` / `BUILD_HTTPS_PROXY`；未设置或为空时继承当前终端的 `HTTP_PROXY` / `HTTPS_PROXY`。需要单独指定时，将环境可访问的代理写入本地 `.env`，例如：
 
 ```dotenv
 BUILD_HTTP_PROXY=http://proxy.example.com:7890
 BUILD_HTTPS_PROXY=http://proxy.example.com:7890
 ```
 
-将示例地址替换为构建环境可访问的代理；无需代理时不必创建该文件。
+模板见 [.env.example](.env.example)。示例地址必须替换，不要提交实际凭据。默认网络不需要 host 时无需设置 `.env`；要禁用代理，应同时移除相应 BUILD_* 配置及终端代理变量。
+
+构建失败日志中的 `No matching distribution found` 如果出现在反复 DNS 失败之后，先恢复构建网络，不应直接降低依赖版本。
 
 ### 仅运行 RPS
 
@@ -101,6 +116,10 @@ curl http://localhost:8001/devices
 
 更多路由及请求字段见 [HTTP 路由实现](device-manager/routes/device_routes.py)，设备 WebSocket 通信见 [WebSocket 服务](device-manager/services/websocket_service.py)。[设备模拟器](device-manager/tests/test_device_simulator.py)需要运行中的服务和相应测试设备，并非独立单元测试。
 
+## 传输指标
+
+[独立 eBPF 采集器](observability/README.md)提供三个发送方向的每连接 TCP 重传次数，默认按连续 5 秒窗口统计，并支持实时本地图表及 schema v2 JSON Lines。第一版面向单机 Docker bridge 部署，需在宿主机以具备 tracing/BPF 权限的用户运行；它不随默认 Compose 自动启动。
+
 ## 配置
 
 - 完整服务栈及端口映射：[docker-compose.yml](docker-compose.yml)。
@@ -116,6 +135,8 @@ curl http://localhost:8001/devices
 ├── device-manager/          # Sanic 服务、业务逻辑、存储与设备模拟器
 ├── rps-server/              # 主代理：可配置单/多线程 epoll
 ├── rps-server-minimal/      # 教学最小版：一连接一线程
+├── observability/           # 主机级 TCP 重传事件采集
+├── frontend/                 # 指标可视化前端静态文件
 ├── docker-compose.yml      # 完整服务栈定义
 └── AGENTS.md                # 编码规范、架构边界与协作约定
 ```
@@ -136,6 +157,14 @@ make -C rps-server test-multi
 - [主代理验证与性能报告](rps-server/docs/validation.md)：环境、命令、测量结果及限制。
 - [主代理架构与协议行为](rps-server/docs/architecture.md)：连接状态、资源所有权及并发设计。
 - [最小版说明](rps-server-minimal/README.md)：独立版本的运行与测试方式。
+
+## 模块文档
+
+- [设备管理服务](device-manager/README.md)：业务接口、配置与设备模拟器。
+- [主代理](rps-server/README.md)：构建、运行、配置及回归测试。
+- [教学最小版](rps-server-minimal/README.md)：阻塞式线程模型与测试。
+- [指标采集](observability/README.md)：eBPF 采集、指标口径与验证。
+- [可视化前端](frontend/README.md)：页面资源、数据接口与浏览器验收。
 
 ## 文档组织
 

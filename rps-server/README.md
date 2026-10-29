@@ -2,9 +2,27 @@
 
 C11/Linux epoll LT 实现的 HTTP/1.x、WebSocket 反向代理。`reactor_threads = 1` 时主线程直接处理所有连接；设为 N（2～64）时由主线程接收连接，N 个独立 epoll 工作线程处理网络 I/O。正文仍流式转发，每条连接从接收到关闭始终属于同一个工作线程。
 
+## 目录结构
+
+```text
+rps-server/
+├── src/          # C 实现：入口、事件循环、协议、后端池、配置和日志
+├── include/      # 项目内部头文件：模块接口、共享类型和测试故障开关
+├── config/       # 运行配置示例
+├── tests/        # 回归测试和压测脚本
+├── docs/         # 架构说明与验证方法
+├── benchmarks/   # 正式测量数据；临时输出放在 local/ 下
+├── build/        # 生成的程序、对象和依赖文件，Git 忽略
+├── logs/         # 运行日志，Git 忽略
+├── Makefile      # 本地构建、测试和清理入口
+└── Dockerfile    # 容器镜像构建
+```
+
 ## 快速开始
 
 要求 Linux、支持 C11 的 GCC、GNU Make 和 POSIX threads。自动化测试另需 Python 3 与 curl。
+
+编译产物统一保存在 `build/`：正式程序 `build/rps`、故障注入测试程序 `build/rps-test`、对象文件 `.o` 和头文件依赖 `.d`。该目录已被 Git 忽略；`make clean` 删除该目录，并清理旧版留在模块根目录的编译产物。
 
 在仓库根目录执行：
 
@@ -23,14 +41,14 @@ listen_port = 8001
 reactor_threads = 1
 route1 = / 127.0.0.1 8000
 CONF
-./rps-server/rps start -c /tmp/rps-local.conf
+./rps-server/build/rps start -c /tmp/rps-local.conf
 ```
 
 终端三验证转发并停止本次启动的代理：
 
 ```sh
 curl -fsS http://127.0.0.1:8001/README.md
-./rps-server/rps stop
+./rps-server/build/rps stop
 ```
 
 演示后端可在终端一用 Ctrl+C 停止。上述端口须未被占用；已有 RPS 实例时请先选择隔离环境。
@@ -43,7 +61,8 @@ curl -fsS http://127.0.0.1:8001/README.md
 
 ```sh
 # 仓库根目录
-docker compose up --build
+./scripts/build-images.sh
+docker compose up -d --no-build
 ```
 
 ## 设计文档
@@ -82,7 +101,7 @@ RPS_TEST_TIMEOUTS=1 make -C rps-server test-multi
 
 测试使用真实本地 TCP、临时配置和 mock 后端，包括后端复用、流式大正文、并发、背压、线程数/fd、WebSocket 与停机。超时扩展测试分别验证持续传输超过 30 秒、60 秒空闲池回收，需要额外等待。资源检查和原版对照方法见 [验证报告](docs/validation.md)。
 
-`test-multi` 使用单独的 `rps-test` 二进制测试启动失败、交接分配失败和事件循环错误；这些故障注入只在 `RPS_TESTING` 编译时存在，正常 `rps` 不读取故障环境变量。
+`test-multi` 使用单独的 `build/rps-test` 二进制测试启动失败、交接分配失败和事件循环错误；这些故障注入只在 `RPS_TESTING` 编译时存在，正常 `rps` 不读取故障环境变量。
 
 ## 已知限制
 

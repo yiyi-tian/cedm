@@ -2,19 +2,30 @@ CC = gcc
 CFLAGS = -Wall -Wextra -Wpedantic -O2 -g -std=c11
 LDLIBS = -pthread
 CFLAGS += -pthread
-OBJECTS = main.o service.o reactor.o protocol.o backend_pool.o config.o logger.o
+SRC_DIR = src
+INCLUDE_DIR = include
+BUILD_DIR = build
+CPPFLAGS += -I$(INCLUDE_DIR)
+SOURCES = $(addprefix $(SRC_DIR)/, main.c service.c reactor.c protocol.c backend_pool.c config.c logger.c)
+OBJECTS = $(SOURCES:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
+DEPS = $(OBJECTS:.o=.d)
+TARGET = $(BUILD_DIR)/rps
+TEST_TARGET = $(BUILD_DIR)/rps-test
 
 all: rps
-rps: $(OBJECTS)
+
+rps: $(TARGET)
+
+$(TARGET): $(OBJECTS)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
-$(OBJECTS): common.h
-main.o service.o: service.h
-service.o reactor.o: reactor.h
-service.o reactor.o backend_pool.o: runtime.h fault.h
-reactor.o protocol.o: protocol.h
-reactor.o backend_pool.o: backend_pool.h
-main.o reactor.o config.o: config.h
-main.o service.o reactor.o config.o logger.o: logger.h
+
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR):
+	mkdir -p $@
+
+-include $(DEPS)
 
 test: rps
 	python3 tests/test_http_protocol.py
@@ -23,18 +34,22 @@ test: rps
 	python3 tests/test_compatibility.py
 	python3 tests/test_epoll.py
 	python3 tests/test_curl_smoke.py
-	@nm -u rps | grep -q 'epoll_wait'
-	@if nm -u rps | grep -Eq '[[:space:]](select|pselect|poll|ppoll)(@|$$)'; then \
+	@nm -u $(TARGET) | grep -q 'epoll_wait'
+	@if nm -u $(TARGET) | grep -Eq '[[:space:]](select|pselect|poll|ppoll)(@|$$)'; then \
 		echo "error: non-epoll multiplexing found"; exit 1; \
 	fi
 
 clean:
-	rm -f $(OBJECTS) rps rps-test
-.PHONY: all test clean
+	rm -rf $(BUILD_DIR)
+	# Remove artifacts left by the previous build layout.
+	rm -f $(notdir $(SOURCES:.c=.o)) rps rps-test
 
-rps-test: $(OBJECTS:.o=.c) $(wildcard *.h)
-	$(CC) $(CFLAGS) -DRPS_TESTING -o $@ $(OBJECTS:.o=.c) $(LDFLAGS) $(LDLIBS)
+rps-test: $(TEST_TARGET)
+
+$(TEST_TARGET): $(SOURCES) $(wildcard $(INCLUDE_DIR)/*.h) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DRPS_TESTING -o $@ $(SOURCES) $(LDFLAGS) $(LDLIBS)
 
 test-multi: rps rps-test
 	python3 tests/test_multireactor.py
-.PHONY: test-multi
+
+.PHONY: all rps rps-test test test-multi clean

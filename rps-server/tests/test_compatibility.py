@@ -156,7 +156,7 @@ def main():
                           f'route1 = / 127.0.0.1 {backend.server_address[1]}\n')
         with open(Path(temp) / 'run.log', 'w+') as output:
             try:
-                command = shlex.split(os.environ.get('RPS_RUNNER', '')) + [str(ROOT / 'rps'), 'start', '-c', str(config)]
+                command = shlex.split(os.environ.get('RPS_RUNNER', '')) + [str(ROOT / 'build' / 'rps'), 'start', '-c', str(config)]
                 process = subprocess.Popen(command, cwd=temp, stdout=output, stderr=subprocess.STDOUT)
                 connect_retry(port).close()
                 server_pid = int(PID.read_text())

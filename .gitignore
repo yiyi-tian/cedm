@@ -2,7 +2,7 @@
 venv/
 .venv/
 __pycache__/
-*.pyc
+*.py[cod]
 .pytest_cache/
 
 # Local configuration
@@ -11,9 +11,14 @@ __pycache__/
 !.env.example
 
 # Build outputs
+/rps-server/build/
+/observability/build/
 *.o
-rps
-rps.c
+
+# Minimal server and legacy main-server binaries
+/rps-server-minimal/rps
+/rps-server/rps
+/rps-server/rps-test
 
 # Runtime logs
 logs/

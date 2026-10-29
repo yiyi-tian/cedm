@@ -1,0 +1,49 @@
+{
+  "date": "2026-10-26",
+  "kernel": "6.8.0-136-generic",
+  "python": "3.12.3",
+  "cpu_clock_ticks": 100,
+  "affinity_cpu_count": 4,
+  "method": "Three sequential 4 MiB TCP transfers per mode, includes endpoint process startup. Baseline first; tracefs reference enabled in both modes.",
+  "scope": "Traffic child-process user+system CPU and live C collector CPU; not complete host/softirq accounting.",
+  "measurement": {
+    "transfer_4mib_seconds": {
+      "disabled": [
+        1.6679837509291247,
+        1.6638464679708704,
+        1.8640811850782484
+      ],
+      "enabled": [
+        1.3496302240528166,
+        1.1426278339931741,
+        1.2234601100208238
+      ]
+    },
+    "traffic_process_cpu_seconds": {
+      "disabled": 3.4559459999999995,
+      "enabled": 3.3523510000000005
+    },
+    "collector_cpu_seconds": 0.0
+  },
+  "event_counts": {
+    "bpf": [
+      9,
+      28,
+      10
+    ],
+    "tracefs": [
+      9,
+      28,
+      10
+    ]
+  },
+  "reference_syn_events": 3,
+  "reference_closing_events": 7,
+  "limitations": [
+    "Short smoke measurement, scheduling and warmup not controlled.",
+    "Zero observed collector CPU ticks does not mean zero overhead.",
+    "No high-retransmission-rate or production-capacity conclusion."
+  ],
+  "schema_version": 1,
+  "status": "Historical direction-level rate implementation; not validation of schema v2 per-connection windows or dashboard."
+}

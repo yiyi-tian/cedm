@@ -1,6 +1,6 @@
 # RPS 最小纯多线程版
 
-这是课程用的基线实现，用来直接展示“一条客户端连接对应一个线程”的阻塞 I/O 模型。主版本位于 `../rps-server`，已采用单线程 epoll；默认 Docker Compose 使用主版本。
+这是课程用的基线实现，用来直接展示“一条客户端连接对应一个线程”的阻塞 I/O 模型。主版本位于 `../rps-server`，采用可配置单/多线程 epoll；默认 Docker Compose 使用主版本。
 
 ## 并发模型
 
@@ -16,6 +16,8 @@ main thread: accept
 程序只调用阻塞式 `accept`、`connect`、`recv` 和 `send`。它没有线程池、任务队列、后端连接池，也没有 `select`、`poll` 或 `epoll`。
 
 ## 构建和运行
+
+以下命令在 `rps-server-minimal/` 目录执行，需要 Linux、GCC、GNU Make；测试另需 Python 3。运行前确认没有其他实例使用 `/tmp/rps.pid`。
 
 ```bash
 make

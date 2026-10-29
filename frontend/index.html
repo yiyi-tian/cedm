@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>单位时间各连接 TCP 重传事件次数</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <small>CEDM · CONNECTION OBSERVABILITY</small>
+          <h1>单位时间各连接 TCP 重传事件次数</h1>
+          <p>单位时间指固定统计窗口（默认 5 秒）；每条连接分别计数，不换算为每秒速率。</p>
+        </div>
+        <button id="pause">暂停自动滚动</button>
+      </header>
+      <section class="controls">
+        <span id="status" role="status">等待采集输入</span
+        ><label
+          >时间范围
+          <select id="range">
+            <option value="60">最近 1 分钟</option>
+            <option value="300" selected>最近 5 分钟</option>
+            <option value="1800">最近 30 分钟</option>
+          </select></label
+        ><label
+          >筛选连接 <input id="filter" placeholder="IP、端口或连接编号"
+        /></label>
+      </section>
+      <p class="hint">
+        点位位于窗口结束时间；空心点与虚线表示尚未结束的窗口。缺失数据断开，首次观测前和连接结束后不补零。每图默认选中最近
+        10 条连接，可在图例中调整。
+      </p>
+      <div id="panels"></div>
+      <footer>
+        仅保留当前展示进程最近 30 分钟的数据 · TCP 事件次数不等同于丢包数量
+      </footer>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

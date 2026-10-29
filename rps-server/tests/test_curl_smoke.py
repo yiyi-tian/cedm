@@ -50,7 +50,7 @@ def main():
         cfg.write_text(reactor_config() + f'listen_ip = 127.0.0.1\nlisten_port = {port}\nroute1 = / 127.0.0.1 {backend.server_port}\n')
         with open(Path(temp)/'rps.log', 'w') as logs:
             try:
-                command = shlex.split(os.environ.get('RPS_RUNNER', '')) + [str(ROOT/'rps'), 'start', '-c', str(cfg)]
+                command = shlex.split(os.environ.get('RPS_RUNNER', '')) + [str(ROOT/'build'/'rps'), 'start', '-c', str(cfg)]
                 process = subprocess.Popen(command, cwd=temp, stdout=logs, stderr=subprocess.STDOUT)
                 deadline = time.monotonic()+5
                 while True:

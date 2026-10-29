@@ -23,7 +23,7 @@ FROM debian:bookworm-slim
 
 WORKDIR /app
 
-COPY --from=builder /build/rps /app/rps
+COPY --from=builder /build/build/rps /app/rps
 COPY --from=builder /build/config /app/config
 
 EXPOSE 8001

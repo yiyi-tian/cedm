@@ -20,6 +20,8 @@
 │   └── tests/                   # 测试与设备模拟器
 ├── rps-server/                  # 主版本：可配置 epoll LT 工作线程、流式转发、线程私有后端池
 ├── rps-server-minimal/          # 教学最小版：一连接一线程的阻塞模型
+├── observability/               # 独立 eBPF 指标采集、服务发现及隔离网络测试
+├── frontend/                     # 指标可视化前端静态文件
 ├── docker-compose.yml          # 默认部署 epoll 主版本及业务依赖
 └── README.md                   # 项目说明与部署入口
 ```
@@ -33,14 +35,14 @@
 
 ### 格式与命名
 
-- C 代码以 `rps-server/protocol.c` 为格式参考：4 空格缩进、左大括号同行、函数与变量使用 `snake_case`、类型别名以 `_t` 结尾、宏使用 `UPPER_SNAKE_CASE`。Makefile 配方保留语法要求的 Tab。
+- C 代码以 `rps-server/src/protocol.c` 为格式参考：4 空格缩进、左大括号同行、函数与变量使用 `snake_case`、类型别名以 `_t` 结尾、宏使用 `UPPER_SNAKE_CASE`。Makefile 配方保留语法要求的 Tab。
 - 指针声明保持 `type* name` 风格；模块内部函数与状态使用 `static`，模块全局变量沿用 `g_` 前缀，避免不必要的全局状态。
 - Python 使用 4 空格缩进，函数、变量与模块采用 `snake_case`，类名采用 `PascalCase`，常量采用 `UPPER_SNAKE_CASE`。不机械套用 C 的类型后缀等习惯。
 - 名称应表达职责和含义。复杂条件和循环展开书写，不为缩短行数牺牲可读性；不强制模仿参考文件中的单行分支。
 - 注释说明设计原因、资源所有权、并发约束及协议限制，避免逐行复述代码。
 - 保持改动局部，不顺带格式化无关文件或重命名无关符号。
 
-以下摘自 `rps-server/protocol.c`，用于展示缩进、命名、指针和大括号格式：
+以下摘自 `rps-server/src/protocol.c`，用于展示缩进、命名、指针和大括号格式：
 
 ```c
 size_t buffer_size(const buffer_t* buffer) {
@@ -115,6 +117,13 @@ make -C rps-server-minimal test
 - 修改哪个版本就验证哪个版本；跨版本改动分别验证。各版本测试串行运行，避免共享 PID 文件造成冲突；运行前确认不会干扰已有实例。
 - HTTP/WebSocket 行为变化覆盖受影响的正常场景、异常输入、断连及资源释放；新增测试应验证行为，不重复实现逻辑。
 - 性能改进提供可复现的测量条件与结果，不凭代码外观声称性能提升。
+
+### 指标采集
+
+- `observability` 保持独立于业务发送路径；指标必须明确内核事件口径、方向和覆盖范围。
+- 执行 `make -C observability test`；加载及隔离网络验证使用 `sudo python3 observability/tests/integration.py`，需相应 BPF、tracefs、netns 权限。资源耗尽与正常排空验证分别使用 `sudo python3 observability/tests/resource_limits.py`、`sudo python3 observability/tests/supervisor_integration.py`，各隔离测试串行执行。真实代理联调使用 `sudo python3 observability/tests/proxy_integration.py`，先构建主代理并确认没有现存 PID 文件。
+- 丢包注入仅作用于测试新建的 netns/接口，不修改现有业务网卡；测试清理仅针对自身资源。采集失败不作为零值，历史计数回退重新建立基线。
+- 临时采样和 tracing 输出放在已忽略目录，正式验证记录保留环境、方法和局限。
 
 ### 业务服务与部署配置
 

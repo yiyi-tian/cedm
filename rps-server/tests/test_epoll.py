@@ -172,7 +172,7 @@ def main():
                        f'route3 = /connect-timeout 127.0.0.1 {saturated.getsockname()[1]}\n')
         output = open(Path(temp) / 'process.log', 'w+')
         try:
-            command = shlex.split(os.environ.get('RPS_RUNNER', '')) + [str(ROOT / 'rps'), 'start', '-c', str(cfg)]
+            command = shlex.split(os.environ.get('RPS_RUNNER', '')) + [str(ROOT / 'build' / 'rps'), 'start', '-c', str(cfg)]
             process = subprocess.Popen(command, cwd=temp, stdout=output, stderr=subprocess.STDOUT)
             deadline = time.monotonic() + 10
             while True:
@@ -321,13 +321,13 @@ def main():
             assert 'send would block; wait EPOLLOUT' in logs, 'test failed to induce send EAGAIN'
             print('PASS: actual send EAGAIN recorded, SIGTERM cleans active/partial HTTP and removes PID')
             # Separate normal run tests legacy stop command, which sends SIGINT.
-            process = subprocess.Popen([str(ROOT/'rps'), 'start', '-c', str(cfg)], cwd=temp, stdout=output, stderr=subprocess.STDOUT)
+            process = subprocess.Popen([str(ROOT/'build'/'rps'), 'start', '-c', str(cfg)], cwd=temp, stdout=output, stderr=subprocess.STDOUT)
             deadline = time.monotonic()+5
             while not PID.exists() and time.monotonic()<deadline:
                 time.sleep(0.02)
             assert PID.exists()
             time.sleep(0.1)
-            subprocess.run([str(ROOT/'rps'), 'stop'], cwd=temp, check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([str(ROOT/'build'/'rps'), 'stop'], cwd=temp, check=True, stdout=subprocess.DEVNULL)
             process.wait(timeout=5)
             assert process.returncode == 0 and not PID.exists()
             print('PASS: ./rps stop / SIGINT cleanup')

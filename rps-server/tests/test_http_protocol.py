@@ -110,7 +110,7 @@ def main():
                 encoding="utf-8",
             )
             process = subprocess.Popen(
-                [str(ROOT / "rps"), "start", "-c", str(config)], cwd=temp_dir,
+                [str(ROOT / "build" / "rps"), "start", "-c", str(config)], cwd=temp_dir,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
             )
             client = connect_retry(proxy_port)

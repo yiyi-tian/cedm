@@ -105,7 +105,7 @@ class Proxy:
         env = os.environ.copy()
         if fault:
             env['RPS_TEST_FAIL_POINT'], env['RPS_TEST_FAIL_AFTER'] = fault
-        binary = ROOT / ('rps-test' if fault else 'rps')
+        binary = ROOT / 'build' / ('rps-test' if fault else 'rps')
         command = shlex.split(os.environ.get('RPS_RUNNER', '')) + [str(binary), 'start', '-c', str(config)]
         self.process = subprocess.Popen(command, cwd=temp, stdout=self.output, stderr=subprocess.STDOUT, env=env)
 
@@ -273,7 +273,7 @@ def faults_and_config(backend):
         with tempfile.TemporaryDirectory(prefix='rps-config-') as temp:
             config = Path(temp) / 'rps.conf'
             config.write_text(value + f'\nroute1 = / 127.0.0.1 {backend.server_address[1]}\n')
-            result = subprocess.run([str(ROOT / 'rps'), 'start', '-c', str(config)], cwd=temp, capture_output=True, timeout=10)
+            result = subprocess.run([str(ROOT / 'build' / 'rps'), 'start', '-c', str(config)], cwd=temp, capture_output=True, timeout=10)
             assert result.returncode == 1 and b'reactor_threads' in result.stdout
             assert not PID.exists()
     for point, after in [('reactor_alloc', '2'), ('thread_create', '1'), ('reactor_poll', '0')]:
