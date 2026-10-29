@@ -253,7 +253,7 @@ def main():
         )
         environment = os.environ.copy()
         process = subprocess.Popen(
-            [str(ROOT / "rps"), "start", "-c", str(config)],
+            [str(ROOT / "build" / "rps"), "start", "-c", str(config)],
             cwd=directory,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -262,7 +262,7 @@ def main():
         try:
             wait_for_server(proxy_port, process)
             run_tests(proxy_port, backend)
-            stopped = subprocess.run([str(ROOT / "rps"), "stop"], check=False)
+            stopped = subprocess.run([str(ROOT / "build" / "rps"), "stop"], check=False)
             assert stopped.returncode == 0
             process.wait(timeout=3)
             assert process.returncode == 0

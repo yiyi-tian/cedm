@@ -12,6 +12,7 @@ __pycache__/
 
 # Build outputs
 /rps-server/build/
+/rps-server-minimal/build/
 /observability/build/
 *.o
 

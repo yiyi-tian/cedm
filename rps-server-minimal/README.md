@@ -2,6 +2,21 @@
 
 这是课程用的基线实现，用来直接展示“一条客户端连接对应一个线程”的阻塞 I/O 模型。主版本位于 `../rps-server`，采用可配置单/多线程 epoll；默认 Docker Compose 使用主版本。
 
+## 目录结构
+
+```text
+rps-server-minimal/
+├── src/          # 程序入口、配置解析与阻塞代理实现
+├── include/      # 公共定义与模块接口
+├── config/       # 运行配置示例
+├── tests/        # HTTP/WebSocket 集成测试
+├── build/        # 程序、对象文件及依赖文件，Git 忽略
+├── Makefile      # 构建、测试与清理入口
+└── README.md
+```
+
+`make` 或 `make rps` 生成 `build/rps`，`.o` 和 `.d` 文件也保存在 `build/`。`make clean` 清理构建目录及旧版遗留在模块根目录的产物。`make sanitize-test` 使用 AddressSanitizer/UndefinedBehaviorSanitizer 构建并运行测试；切回普通构建前执行 `make clean`。
+
 ## 并发模型
 
 ```text
@@ -21,8 +36,8 @@ main thread: accept
 
 ```bash
 make
-./rps start -c config/rps.conf
-./rps stop
+./build/rps start -c config/rps.conf
+./build/rps stop
 make test
 ```
 

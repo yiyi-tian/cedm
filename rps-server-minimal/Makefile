@@ -1,17 +1,29 @@
 CC = gcc
 CFLAGS = -Wall -Wextra -Werror -O2 -std=c11
 LDFLAGS = -pthread
-TARGET = rps
-SRCS = main.c config.c proxy.c
-OBJS = $(SRCS:.c=.o)
+SRC_DIR = src
+INCLUDE_DIR = include
+BUILD_DIR = build
+CPPFLAGS += -I$(INCLUDE_DIR)
+TARGET = $(BUILD_DIR)/rps
+SRCS = $(addprefix $(SRC_DIR)/, main.c config.c proxy.c)
+OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
+DEPS = $(OBJS:.o=.d)
 
-all: $(TARGET)
+all: rps
+
+rps: $(TARGET)
 
 $(TARGET): $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS)
 
-%.o: %.c
-	$(CC) $(CFLAGS) -c $< -o $@
+$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD_DIR):
+	mkdir -p $@
+
+-include $(DEPS)
 
 test: all
 	python3 tests/test_integration.py
@@ -26,6 +38,8 @@ sanitize-test:
 	ASAN_OPTIONS=detect_leaks=1 python3 tests/test_integration.py
 
 clean:
-	rm -f $(OBJS) $(TARGET)
+	rm -rf $(BUILD_DIR)
+	# Remove artifacts left by the previous build layout.
+	rm -f $(notdir $(SRCS:.c=.o)) rps
 
-.PHONY: all test sanitize-test clean
+.PHONY: all rps test sanitize-test clean
